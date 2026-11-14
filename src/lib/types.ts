@@ -360,6 +360,7 @@ export type FacebookCloudConnection = {
 };
 
 export type FacebookLocalRunnerDevice = {
+  heartbeatIntervalMs?: number;
   id: string;
   agencyId: string;
   ownerUid: string;

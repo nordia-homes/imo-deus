@@ -89,6 +89,7 @@ export function publicDevice(
     status: value.status === 'on_battery' || value.status === 'error' ? value.status : 'online',
     isPrimary: value.isPrimary !== false,
     lastSeenAt: typeof value.lastSeenAt === 'string' ? value.lastSeenAt : null,
+    heartbeatIntervalMs: value.heartbeatIntervalMs === 1_800_000 ? 1_800_000 : 60_000,
     lastError: typeof value.lastError === 'string' ? value.lastError : null,
     nextWakeAt: typeof value.nextWakeAt === 'string' ? value.nextWakeAt : null,
     powerSource: value.powerSource === 'ac' || value.powerSource === 'battery' ? value.powerSource : 'unknown',
@@ -98,10 +99,11 @@ export function publicDevice(
   };
 }
 
-export function isDeviceOnline(device: Pick<FacebookLocalRunnerDevice, 'lastSeenAt' | 'status'>) {
+export function isDeviceOnline(device: Pick<FacebookLocalRunnerDevice, 'lastSeenAt' | 'status' | 'heartbeatIntervalMs'>) {
   return device.status === 'online'
     && Boolean(device.lastSeenAt)
-    && Date.now() - new Date(device.lastSeenAt as string).getTime() <= FACEBOOK_LOCAL_DEVICE_ONLINE_MS;
+    && Date.now() - new Date(device.lastSeenAt as string).getTime() <= (device.heartbeatIntervalMs === 1_800_000
+      ? 1_800_000 + FACEBOOK_LOCAL_DEVICE_ONLINE_MS : FACEBOOK_LOCAL_DEVICE_ONLINE_MS);
 }
 
 export function localServerError(error: unknown) {

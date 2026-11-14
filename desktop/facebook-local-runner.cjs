@@ -3,10 +3,13 @@ const fs = require('node:fs/promises');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
+const { watchFacebookQueue } = require('./facebook-queue-events.cjs');
 
 const DAILY_TASK = 'ImoDeus Facebook Runner Wake';
 const NEXT_TASK = 'ImoDeus Facebook Runner Next Job';
-const HEARTBEAT_MS = 30_000;
+const HEARTBEAT_MS = 60_000;
+const IDLE_HEARTBEAT_MS = 30 * 60_000;
+const GROUP_TIMEOUT_MS = 5 * 60_000;
 const NEAR_JOB_MS = 3 * 60_000;
 const IDLE_BEFORE_SLEEP_SECONDS = 180;
 
@@ -36,12 +39,17 @@ function runProcess(command, args, options = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
       ...options,
     });
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('Comanda locala nu a raspuns in 15 secunde.'));
+    }, 15_000);
     let stdout = '';
     let stderr = '';
     child.stdout?.on('data', (chunk) => { stdout += chunk.toString(); });
     child.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
-    child.on('error', reject);
+    child.on('error', (error) => { clearTimeout(timer); reject(error); });
     child.on('exit', (code) => {
+      clearTimeout(timer);
       if (code === 0) resolve({ stdout, stderr });
       else reject(new Error((stderr || stdout || command + ' failed').trim()));
     });
@@ -73,6 +81,69 @@ function createFacebookLocalRunner({
   let lastError = null;
   let nextWakeAt = null;
   let lastSeenAt = null;
+  let activeWorker = null;
+  let heartbeatPromise = null;
+  let queueHasWork = true;
+  let stopQueueEvents = null;
+  let queueWakePending = false;
+
+  function scheduleMonitor() {
+    clearTimeout(heartbeatTimer);
+    if (!stopped) heartbeatTimer = setTimeout(() => void monitor(), activeWorker || queueHasWork ? HEARTBEAT_MS : IDLE_HEARTBEAT_MS);
+  }
+
+  function startQueueEvents() {
+    stopQueueEvents?.();
+    stopQueueEvents = watchFacebookQueue({
+      url: config.apiBase + '/api/marketing/facebook-local/runner/events', headers: deviceHeaders,
+      onQueue: () => {
+        if (stopped) return;
+        queueWakePending = true;
+        queueHasWork = true;
+        scheduleMonitor();
+        if (activeWorker) void monitor();
+        else void syncNow('queue-notification');
+      },
+      onRevoked: () => {
+        lastError = 'Notificarile runnerului necesita reautorizarea laptopului.';
+        void terminateWorker(activeWorker, lastError); emitStatus();
+      },
+      // The periodic queue check remains the fallback while the stream reconnects.
+    });
+  }
+
+  // Never release the queue until the actual worker has exited. On Windows,
+  // terminate its browser descendants too, so the profile is not left locked.
+  async function terminateWorker(worker, reason) {
+    if (!worker || worker.exited || worker.terminating) return;
+    worker.reason ||= reason;
+    worker.terminating = true;
+    try {
+      if (process.platform === 'win32') {
+        await runProcess(windowsExecutable('taskkill.exe'), ['/PID', String(worker.child.pid), '/T', '/F']);
+      } else {
+        worker.child.kill('SIGKILL');
+      }
+    } catch (error) {
+      if (!worker.exited) { lastError = 'Procesul Facebook nu a putut fi oprit: ' + error.message; emitStatus(); }
+    } finally {
+      worker.terminating = false;
+    }
+  }
+
+  async function monitor() {
+    if (!config || stopped) return;
+    try {
+      await heartbeat();
+      if (!syncPromise && !stopped) void syncNow('monitor');
+    } catch (error) {
+      lastError = error.message;
+      if ([401, 403].includes(error.status)) void terminateWorker(activeWorker, 'Accesul runnerului a fost revocat.');
+      emitStatus();
+    } finally {
+      scheduleMonitor();
+    }
+  }
 
   function status() {
     return {
@@ -235,12 +306,24 @@ function createFacebookLocalRunner({
     for (const command of commands || []) {
       if (command.type !== 'delete_profile') continue;
       const connectionId = safeConnectionId(command.connectionId);
+      if (activeWorker?.claim.connectionId === connectionId) {
+        void terminateWorker(activeWorker, 'Contul Facebook a fost deconectat.');
+        continue; // Delete the profile on a later heartbeat, after the browser exits.
+      }
+      if (connectingProcess) continue;
       await fs.rm(profilePath(connectionId), { recursive: true, force: true });
       await reportConnection(connectionId, { status: 'disconnected', profileDeleted: true });
     }
   }
 
   async function heartbeat() {
+    if (heartbeatPromise) return heartbeatPromise;
+    heartbeatPromise = sendHeartbeat().finally(() => { heartbeatPromise = null; });
+    return heartbeatPromise;
+  }
+
+  async function sendHeartbeat() {
+    const worker = activeWorker;
     const powerSource = await getPowerSource();
     const payload = await deviceRequest('/api/marketing/facebook-local/runner/heartbeat', {
       appVersion: app.getVersion(),
@@ -248,8 +331,17 @@ function createFacebookLocalRunner({
       wakeTimersEnabled: await wakeTimersEnabled(),
       nextWakeAt,
       lastError,
+      activeJobId: worker?.claim.jobId || null,
+      activeLeaseToken: worker?.claim.leaseToken || null,
+      heartbeatIntervalMs: worker || queueHasWork ? HEARTBEAT_MS : IDLE_HEARTBEAT_MS,
     });
     lastSeenAt = new Date().toISOString();
+    queueHasWork = Boolean(activeWorker || payload.dueCount > 0
+      || (payload.nextScheduledAt && Date.parse(payload.nextScheduledAt) - Date.now() <= NEAR_JOB_MS));
+    scheduleMonitor();
+    if (worker && activeWorker === worker && payload.stopActiveWorker === true) {
+      void terminateWorker(worker, 'Jobul a fost anulat sau nu mai apartine acestui proces.');
+    }
     await processCommands(payload.commands);
     return { ...payload, powerSource };
   }
@@ -278,6 +370,8 @@ function createFacebookLocalRunner({
     let result = null;
     let submissionStarted = false;
     let progressChain = Promise.resolve();
+    let progressError = null;
+    let worker = null;
     try {
       await new Promise((resolve, reject) => {
         const child = spawn(process.execPath, [
@@ -286,9 +380,24 @@ function createFacebookLocalRunner({
           '--profile-dir', profilePath(claim.connectionId),
         ], {
           windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
           env: workerEnvironment(),
         });
+        worker = { child, claim, exited: false, terminating: false, reason: null };
+        activeWorker = worker;
+        scheduleMonitor();
+        const deadline = Date.now() + GROUP_TIMEOUT_MS;
+        let cleanupDeadline = Infinity;
+        const watchdog = setInterval(() => {
+          if (worker.reason || Date.now() >= Math.min(deadline, cleanupDeadline)) {
+            void terminateWorker(worker, 'Limita de timp pentru grup a fost depasita.');
+          }
+        }, 1_000);
+        const finish = () => {
+          worker.exited = true;
+          clearInterval(watchdog);
+          if (activeWorker === worker) activeWorker = null;
+        };
         let stderr = '';
         let buffer = '';
         child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
@@ -299,23 +408,38 @@ function createFacebookLocalRunner({
           for (const line of lines) {
             try {
               const event = JSON.parse(line);
-              if (event.type === 'submitting') {
+              if (event.type === 'submitting' && !submissionStarted) {
                 submissionStarted = true;
-                progressChain = progressChain.then(() => progress(claim, { action: 'submitting' }));
+                // The browser may click only after the server records the fence.
+                progressChain = progress(claim, { action: 'submitting' }).then(() => {
+                  if (!worker.reason && !worker.exited && child.connected) {
+                    child.send({ type: 'submission-authorized' }, (error) => {
+                      if (error) void terminateWorker(worker, 'Confirmarea publicarii nu a ajuns la proces.');
+                    });
+                  }
+                }).catch((error) => {
+                  progressError = error;
+                  void terminateWorker(worker, 'Serverul nu a autorizat publicarea.');
+                });
               }
-              if (event.type === 'result') result = event;
+              if (event.type === 'result' && !result) { result = event; cleanupDeadline = Date.now() + 15_000; }
             } catch {
               // Ignore non-protocol browser diagnostics.
             }
           }
         });
-        child.on('error', reject);
+        child.on('error', (error) => {
+          if (!child.pid) { finish(); reject(error); }
+          else void terminateWorker(worker, error.message);
+        });
         child.on('exit', (code) => {
-          if (code === 0 || result) resolve();
-          else reject(new Error(stderr.trim() || 'Facebook worker stopped unexpectedly.'));
+          finish();
+          if (code === 0 || result || worker.reason) resolve();
+          else reject(new Error(stderr.trim().slice(-2000) || 'Facebook worker stopped unexpectedly.'));
         });
       });
       await progressChain;
+      if (progressError) throw progressError;
       if (result) {
         await progress(claim, {
           action: result.action,
@@ -323,11 +447,12 @@ function createFacebookLocalRunner({
           message: result.message || null,
           currentUrl: result.currentUrl || null,
         });
-      } else if (!submissionStarted) {
-        await progress(claim, { action: 'failed', code: 'WORKER_NO_RESULT', message: 'Runnerul local nu a returnat un rezultat.' });
+      } else {
+        await progress(claim, { action: 'failed', code: worker?.reason ? 'WORKER_STOPPED' : 'WORKER_NO_RESULT', message: worker?.reason || 'Runnerul local nu a returnat un rezultat.' });
       }
     } catch (error) {
-      if (!submissionStarted) {
+      await progressChain;
+      if (!progressError) {
         await progress(claim, {
           action: 'failed',
           code: 'WORKER_CRASH',
@@ -392,8 +517,7 @@ function createFacebookLocalRunner({
     nearJobTimer = null;
     if (!nextScheduledAt) return;
     const waitMs = new Date(nextScheduledAt).getTime() - Date.now();
-    if (waitMs <= 0 || waitMs > NEAR_JOB_MS) return;
-    nearJobTimer = setTimeout(() => void syncNow('near-job'), Math.max(1_000, waitMs + 250));
+    nearJobTimer = setTimeout(() => void syncNow('scheduled-job'), Math.min(2_147_483_647, Math.max(1_000, waitMs + 250)));
   }
 
   async function performSync(reason) {
@@ -445,7 +569,11 @@ function createFacebookLocalRunner({
   function syncNow(reason = 'manual') {
     if (!config) return Promise.resolve(status());
     if (!syncPromise) {
-      syncPromise = performSync(reason).finally(() => { syncPromise = null; });
+      queueWakePending = false;
+      syncPromise = performSync(reason).finally(() => {
+        syncPromise = null;
+        if (queueWakePending && !stopped) void syncNow('pending-queue-notification');
+      });
     }
     return syncPromise;
   }
@@ -473,8 +601,8 @@ function createFacebookLocalRunner({
       deviceToken: payload.deviceToken,
     });
     await configureDailyWake();
-    clearInterval(heartbeatTimer);
-    heartbeatTimer = setInterval(() => void syncNow('heartbeat'), HEARTBEAT_MS);
+    startQueueEvents();
+    scheduleMonitor();
     void syncNow('paired');
     emitStatus();
     return status();
@@ -546,7 +674,8 @@ function createFacebookLocalRunner({
     emitStatus();
     if (!config) return status();
     await configureDailyWake().catch((error) => { lastError = error.message; });
-    heartbeatTimer = setInterval(() => void syncNow('heartbeat'), HEARTBEAT_MS);
+    startQueueEvents();
+    scheduleMonitor();
     powerMonitor.on('resume', () => void syncNow('resume'));
     powerMonitor.on('on-ac', () => void syncNow('on-ac'));
     void syncNow('startup');
@@ -559,10 +688,12 @@ function createFacebookLocalRunner({
 
   async function stop() {
     stopped = true;
-    clearInterval(heartbeatTimer);
+    clearTimeout(heartbeatTimer);
+    stopQueueEvents?.();
     clearTimeout(nearJobTimer);
     clearTimeout(sleepTimer);
     connectingProcess?.kill();
+    await terminateWorker(activeWorker, 'Aplicatia se inchide.');
     stopBlocker();
   }
 

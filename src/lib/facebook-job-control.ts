@@ -1,4 +1,5 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import { randomUUID } from 'node:crypto';
 import { defaultFacebookGroups, filterFacebookGroupsForProperty } from './facebook-groups';
 import type { FacebookGroup } from './types';
 export function facebookControlError(message: string, status = 409): never { throw Object.assign(new Error(message), { status }); }
@@ -53,6 +54,11 @@ export async function commitFacebookControl(db: Firestore, agencyId: string, uid
       if (Date.parse(patch.scheduledAt) < Date.now() + 60_000) facebookControlError('Ora programării nu mai este în viitor.');
     }
     tx.update(snapshot.ref, patch);
+    if (row.runnerMode === 'local') {
+      for (const deviceId of new Set([row.deviceId, patch.deviceId].filter(Boolean))) {
+        tx.set(agency.collection('facebookLocalRunnerDevices').doc(deviceId), { queueRevision: randomUUID() }, { merge: true });
+      }
+    }
     return { ...row, ...patch, id: snapshot.id };
   });
 }

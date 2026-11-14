@@ -32,10 +32,13 @@ export async function POST(request: NextRequest) {
       wakeTimersEnabled?: boolean | null;
       nextWakeAt?: string | null;
       lastError?: string | null;
+      activeJobId?: string | null;
+      activeLeaseToken?: string | null;
+      heartbeatIntervalMs?: number;
     };
     const timestamp = new Date().toISOString();
     const powerSource = body.powerSource === 'ac' || body.powerSource === 'battery' ? body.powerSource : 'unknown';
-    await context.deviceRef.set({
+    const updateDevice = (heartbeatIntervalMs: number) => context.deviceRef.set({
       status: powerSource === 'battery' ? 'on_battery' : body.lastError ? 'error' : 'online',
       appVersion: String(body.appVersion || '').slice(0, 30) || null,
       powerSource,
@@ -44,7 +47,23 @@ export async function POST(request: NextRequest) {
       lastError: body.lastError || null,
       lastSeenAt: timestamp,
       updatedAt: timestamp,
+      heartbeatIntervalMs,
     }, { merge: true });
+
+    // During publication read just the current job, not the entire history.
+    if (body.heartbeatIntervalMs === 60_000 && typeof body.activeJobId === 'string'
+      && /^[A-Za-z0-9_-]{1,180}$/.test(body.activeJobId)) {
+      const snapshot = await context.adminDb.collection('agencies').doc(context.agencyId)
+        .collection(local.FACEBOOK_JOB_COLLECTION).doc(body.activeJobId).get();
+      const job = snapshot.data();
+      const stopActiveWorker = !job || job.ownerUid !== context.ownerUid || job.deviceId !== context.deviceId
+        || job.runnerMode !== 'local' || Boolean(job.deletedAt) || job.status !== 'running'
+        || !body.activeLeaseToken || job.leaseToken !== body.activeLeaseToken
+        || !(Date.parse(job.leaseExpiresAt) > Date.now());
+      await updateDevice(60_000);
+      return NextResponse.json({ serverTime: timestamp, dueCount: stopActiveWorker ? 0 : 1,
+        nextScheduledAt: null, commands: [], stopActiveWorker });
+    }
 
     const [jobsSnapshot, connectionsSnapshot] = await Promise.all([
       context.adminDb.collection('agencies').doc(context.agencyId)
@@ -57,6 +76,20 @@ export async function POST(request: NextRequest) {
         .get(),
     ]);
     const recoveredJobIds = new Set<string>();
+    // Only acknowledge the exact lease owned by this authenticated device.
+    // A missing/deleted/cancelled job or a replacement lease stops the old worker.
+    const activeWorkerJob = typeof body.activeJobId === 'string'
+      ? jobsSnapshot.docs.find(doc => doc.id === body.activeJobId)?.data()
+      : null;
+    const stopActiveWorker = Boolean(body.activeJobId) && (!activeWorkerJob
+      || activeWorkerJob.ownerUid !== context.ownerUid
+      || activeWorkerJob.deviceId !== context.deviceId
+      || activeWorkerJob.runnerMode !== 'local'
+      || Boolean(activeWorkerJob.deletedAt)
+      || activeWorkerJob.status !== 'running'
+      || !body.activeLeaseToken
+      || activeWorkerJob.leaseToken !== body.activeLeaseToken
+      || !(Date.parse(activeWorkerJob.leaseExpiresAt) > Date.now()));
     await Promise.all(jobsSnapshot.docs.map(async (doc) => {
       const snapshotJob = { id: doc.id, ...doc.data() } as Record<string, any>;
       if (snapshotJob.ownerUid !== context.ownerUid || snapshotJob.deviceId !== context.deviceId
@@ -113,6 +146,9 @@ export async function POST(request: NextRequest) {
       .filter((value) => Number.isFinite(value) && value > Date.now())
       .sort((a, b) => a - b)[0];
     const dueCount = activeJobs.filter((job) => effectiveReadyAt(job) <= Date.now()).length;
+    await updateDevice(body.heartbeatIntervalMs === 60_000 || body.heartbeatIntervalMs === 1_800_000
+      ? (dueCount > 0 || (future && future - Date.now() <= 180_000) ? 60_000 : 1_800_000)
+      : 30_000);
     const commands = connections
       .filter((connection) => connection.ownerUid === context.ownerUid
         && connection.runnerMode === 'local'
@@ -126,6 +162,7 @@ export async function POST(request: NextRequest) {
       dueCount,
       nextScheduledAt: future ? new Date(future).toISOString() : null,
       commands,
+      stopActiveWorker,
     });
   } catch (error) {
     const { localServerError } = await import('@/lib/facebook-local-server');

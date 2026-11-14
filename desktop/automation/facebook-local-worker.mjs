@@ -257,7 +257,22 @@ async function clickPublish(page) {
     }
     await page.waitForTimeout(750);
   }
-  emit('submitting');
+  // Do not click until the parent has durably recorded the submission fence.
+  // Cancellation or a network failure must leave this browser unable to submit.
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error('Serverul nu a confirmat autorizarea publicarii.')), 75_000);
+    const onMessage = (message) => { if (message?.type === 'submission-authorized') finish(); };
+    const onDisconnect = () => finish(new Error('Runnerul a fost deconectat inainte de publicare.'));
+    function finish(error) {
+      clearTimeout(timer);
+      process.off('message', onMessage);
+      process.off('disconnect', onDisconnect);
+      if (error) reject(error); else resolve();
+    }
+    process.on('message', onMessage);
+    process.once('disconnect', onDisconnect);
+    emit('submitting');
+  });
   await pause(page, 500, 1_100);
   await humanClick(button, 20_000);
   const closed = await (dialog

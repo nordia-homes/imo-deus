@@ -56,6 +56,9 @@ export async function createFacebookJob(db: Firestore, agencyId: string, uid: st
     const timestamp = new Date().toISOString();
     const job = { id: ref.id, agencyId, ownerUid: uid, connectionId: input.connectionId, connectionLabel: connection.label || connection.displayName || 'Cont Facebook', runnerMode: connection.runnerMode === 'local' ? 'local' : 'cloud', deviceId: connection.runnerMode === 'local' ? connection.deviceId : null, propertyId: input.propertyId, propertyTitle: property.title || 'Proprietate', status: scheduledAt ? 'scheduled' : 'queued', groups: groups.map(group => ({ ...group!, status: 'queued' })), currentGroupIndex: 0, scheduledAt, nextRunAt: null, createdAt: timestamp, updatedAt: timestamp, creationHash: hash, dispatchState: connection.runnerMode === 'local' ? 'local' : 'pending' };
     tx.create(ref, job);
+    if (job.runnerMode === 'local') {
+      tx.set(agency.collection('facebookLocalRunnerDevices').doc(job.deviceId!), { queueRevision: randomUUID() }, { merge: true });
+    }
     return { job: job as FacebookCloudPublishingJob, property, created: true };
   });
   if (!reserved.created && ['pending', 'unknown'].includes(String((reserved.job as any).dispatchState))) facebookControlError('Expedierea acestui job nu este confirmată; verifică runnerul fără retrimitere.');
