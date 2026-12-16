@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import Link from 'next/link';
 import Image from 'next/image';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, Building2, CheckCheck, ChevronDown, Clock3, ExternalLink, Inbox, MessageCircleMore, Paperclip, Plus, Search, Send, ShieldCheck, SlidersHorizontal, UserRound, UsersRound, X } from 'lucide-react';
+import { LayoutTemplate, ArrowLeft, ArrowRight, Building2, CheckCheck, ChevronDown, Clock3, ExternalLink, Inbox, MessageCircleMore, Paperclip, Plus, Search, Send, ShieldCheck, SlidersHorizontal, UserRound, UsersRound, X } from 'lucide-react';
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { useDoc, useFirestore, useMemoFirebase } from '@/firebase';
 import { useAgency } from '@/context/AgencyContext';
@@ -13,7 +13,18 @@ import { Textarea } from '@/components/ui/textarea';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { CHANNEL_LABELS, type Connection, type Conversation, type Message } from '@/lib/communications/model';
 import type { Property } from '@/lib/types';
+import type {InboxProperty} from '@/lib/communications/owner-inbox';
 import { useCommunications } from './useCommunications';
+
+type ApprovedTemplate={name:string;language:string;status:string;sendable?:boolean;bodyParameterCount:number;components?:{type:string;text?:string}[]};
+function OwnerProposal({proposal,busy,locked,approve}:{proposal:NonNullable<InboxProperty['proposal']>;busy:boolean;locked:boolean;approve:(body:string)=>void}){
+  const [value,setValue]=useState(proposal.text);
+  return <details className="mb-2 rounded-xl border border-emerald-100 bg-emerald-50 p-2 text-sm text-emerald-950">
+    <summary className="cursor-pointer text-xs font-semibold">Propunere Jarvis · verifică răspunsul</summary>
+    <Textarea className="my-2 max-h-40 bg-white" aria-label="Răspuns propus de Jarvis" readOnly={proposal.readOnly} value={value} onChange={e=>setValue(e.target.value)}/>
+    <Button size="sm" disabled={busy||locked||proposal.paused||!value.trim()||value.length>1200} onClick={()=>approve(value)}>Aprobă și trimite</Button>
+  </details>;
+}
 
 const field = 'h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-400/15';
 const date = (value: string) => new Date(value).toLocaleString('ro-RO', { dateStyle: 'medium', timeStyle: 'short' });
@@ -23,7 +34,7 @@ const statusLabel: Record<Conversation['status'], string> = { new: 'Nouă', open
 const channelClass: Record<Conversation['channel'], string> = { whatsapp: 'bg-emerald-500/10 text-emerald-700', messenger: 'bg-sky-500/10 text-sky-700', instagram: 'bg-fuchsia-500/10 text-fuchsia-700', storia: 'bg-violet-500/10 text-violet-700' };
 export default function InboxWorkspace() {
   const api = useCommunications(); const firestore = useFirestore(); const { agencyId, userProfile, user } = useAgency();
-  const [rows, setRows] = useState<Conversation[]>([]); const [selected, setSelected] = useState<Conversation | null>(null);
+  const [rows, setRows] = useState<Conversation[]>([]); const [selected, setSelected] = useState<(Conversation & {ownerProperty?:InboxProperty|null;deliveryLocked?:boolean}) | null>(null);
   const [messages, setMessages] = useState<Message[]>([]); const [notes, setNotes] = useState<Array<{ id: string; text: string }>>([]);
   const [channel, setChannel] = useState('all'); const [search, setSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('all');
@@ -106,7 +117,9 @@ export default function InboxWorkspace() {
   }, [mobilePane, selected?.id, scrollMobileToLatest]);
   const [cursor, setCursor] = useState<string | null>(null); const [messageCursor, setMessageCursor] = useState<string | null>(null);
   const [agents, setAgents] = useState<Array<{ id: string; name: string }>>([]);
-  const [templates, setTemplates] = useState<Array<{ name: string; language: string; status: string }>>([]);
+  const [templates,setTemplates]=useState<ApprovedTemplate[]>([]);
+  const [showTemplates,setShowTemplates]=useState(false),[loadingTemplates,setLoadingTemplates]=useState(false),[templateError,setTemplateError]=useState('');
+  const backup=useRef(''),latestChat=useRef('');
   const [template, setTemplate] = useState(''); const [parameters, setParameters] = useState('');
   const [propertyId, setPropertyId] = useState(''); const [contactType, setContactType] = useState('Cumparator');
   const [estimate, setEstimate] = useState(''); const [migration, setMigration] = useState('');
@@ -120,11 +133,13 @@ export default function InboxWorkspace() {
   }, [api, channel, stateFilter]);
   useEffect(() => { api('dashboard').then(d => { setConnections(d.connections.filter((c: Connection) => c.channel === 'whatsapp' && c.status === 'connected')); setNewContactId(new URLSearchParams(window.location.search).get('contactId') || ''); }).catch(e => setError(e.message)); }, [api]);
   const open = useCallback(async (id: string, more?: string, target?: string) => {
+    if(!more&&latestChat.current!==id){latestChat.current=id;setNotes([]);}
     const data = await api(`conversations/${id}/messages${more ? `?cursor=${more}` : target ? `?target=${target}` : ''}`);
-    setSelected(data.conversation);
+    if(latestChat.current!==id)return;
+    setSelected({...data.conversation,ownerProperty:data.ownerProperty||null,deliveryLocked:!!data.deliveryLocked});
     setMessages(prev => more ? [...prev, ...data.messages] : data.messages);
     setMessageCursor(data.cursor);
-    if (!more) { const payload = await api(`conversations/${id}/notes`); setNotes(payload.notes); }
+    if (!more) { const payload = await api(`conversations/${id}/notes`); if(latestChat.current===id)setNotes(payload.notes); }
     if (target) setTimeout(() => document.getElementById((window.matchMedia('(max-width: 767px)').matches ? 'mobile-message-' : 'message-') + target)?.scrollIntoView({ block: 'center' }), 100);
   }, [api]);
   useEffect(() => {
@@ -147,19 +162,24 @@ export default function InboxWorkspace() {
     if (!agencyId || !selected?.id) return;
     const id = selected.id;
     let initial = true;
-    return onSnapshot(query(collection(firestore, 'agencies', agencyId, 'conversations', id, 'messages'), orderBy('createdAt', 'desc'), limit(50)), () => { if (initial) { initial = false; return; } open(id).catch(e => setError(e.message)); }, e => setError(e.message));
+    return onSnapshot(query(collection(firestore, 'agencies', agencyId, 'conversations', id, 'messages'), orderBy('createdAt', 'desc'), limit(50)), () => { if (initial) { initial = false; return; } if(latestChat.current!==id)return; open(id).catch(e => setError(e.message)); }, e => setError(e.message));
   }, [agencyId, firestore, selected?.id, open]);
   useEffect(() => { if (userProfile?.role === 'admin') api('agents').then(d => setAgents(d.agents)).catch(e => setError(e.message)); }, [api, userProfile?.role]);
   useEffect(() => {
     setConsentEvidence(''); setConsentPurpose('marketing');
     setTemplate(''); setEstimate(''); setText(''); setNote(false); setTemplates([]); setAttachment(null);
-    if (selected?.channel === 'whatsapp') api(`templates/${selected.connectionId}`).then(d => setTemplates((d.data || []).filter((t: { status: string; sendable?: boolean }) => t.status === 'APPROVED' && t.sendable !== false))).catch(e => setError(e.message));
+    let current=true;
+    setParameters('');backup.current='';setShowTemplates(false);setTemplateError('');setLoadingTemplates(selected?.channel==='whatsapp');
+    if(selected?.channel==='whatsapp')api(`templates/${selected.connectionId}`).then(d=>{
+      if(current)setTemplates((d.data||[]).filter((t:ApprovedTemplate)=>t.status==='APPROVED'&&t.sendable===true&&Number.isInteger(t.bodyParameterCount)));
+    }).catch(e=>{if(current)setTemplateError(e.message);}).finally(()=>{if(current)setLoadingTemplates(false);});
+    return ()=>{current=false;};
   }, [api, selected?.id, selected?.channel, selected?.connectionId]);
   async function act(fn: () => Promise<unknown>) { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Operația a eșuat.'); } finally { setBusy(false); } }
   async function patch(data: Record<string, unknown>) { if (!selected) return; await api(`conversations/${selected.id}`, 'PATCH', { ...data, version: selected.version }); await open(selected.id); await load(); }
-  const buildMessage = () => { const [name, language] = template.split('|'); return { requestId: crypto.randomUUID(), text, ...(attachment ? { attachmentId: attachment.attachmentId } : {}), ...(name ? { template: { name, language, parameters: parameters ? parameters.split('\n') : [] } } : {}) }; };
+  const buildMessage = () => { const [name, language] = template.split('|'); return { requestId: crypto.randomUUID(), text: name?'':text, ...(attachment ? { attachmentId: attachment.attachmentId } : {}), ...(name ? { template: { name, language, parameters: parameters ? parameters.split('\n') : [] } } : {}) }; };
   async function send() {
-    if (!selected) return;
+    if (!selected||cannotSend) return;
     if (note) await api(`conversations/${selected.id}/notes`, 'POST', { text });
     else {
       const body = buildMessage();
@@ -168,7 +188,8 @@ export default function InboxWorkspace() {
       await api(`conversations/${selected.id}/messages`, 'POST', { ...body, requestId: sendAttempt.current.requestId });
       sendAttempt.current = null;
     }
-    setText(''); setEstimate(''); setAttachment(null); await open(selected.id);
+    if(!showTemplates)setText('');
+    setTemplate('');setParameters('');setShowTemplates(false);setEstimate('');setAttachment(null);await open(selected.id);
   }
   async function upload(file: File) {
     if (!user || !selected) return;
@@ -192,8 +213,43 @@ export default function InboxWorkspace() {
     () => agencyId && selectedPropertyId ? doc(firestore, 'agencies', agencyId, 'properties', selectedPropertyId) : null,
     [agencyId, firestore, selectedPropertyId],
   );
-  const { data: associatedProperty } = useDoc<Property>(propertyRef);
-  const propertyImage = associatedProperty?.images?.[0]?.url;
+  const { data: buyerProperty } = useDoc<Property>(propertyRef);
+  const owner=selected?.ownerProperty;
+  const associatedProperty=owner||buyerProperty;
+  const propertyImage=owner?owner.image:buyerProperty?.images?.[0]?.url;
+  const propertyLink=owner?.link||(selectedPropertyId?'/properties/'+selectedPropertyId:'');
+  const propertyDetails=owner?[owner.location,owner.rooms?owner.rooms+' camere':null,owner.squareFootage?owner.squareFootage+' m²':null,owner.priceLabel]:
+    [buyerProperty?.location||buyerProperty?.address,buyerProperty?.rooms?buyerProperty.rooms+' camere':null,buyerProperty?.squareFootage?buyerProperty.squareFootage+' m²':null,
+      buyerProperty&&Number.isFinite(buyerProperty.price)?new Intl.NumberFormat('ro-RO',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(buyerProperty.price):null];
+  const toggleKind=(internal:boolean)=>{
+    if(internal!==note){const prev=backup.current;backup.current=text;setText(prev);}
+    setNote(internal);setShowTemplates(false);setParameters('');setTemplate('');setEstimate('');
+  };
+  const chosen=templates.find(t=>t.name+'|'+t.language===template);
+  const values=parameters?parameters.split('\n'):[];
+  const preview=chosen?.components?.find(c=>c.type==='BODY')?.text?.replace(/\{\{(\d+)\}\}/g,(tag,k)=>values[Number(k)-1]?.trim()||tag);
+  const locked=!!selected?.deliveryLocked;
+  const invalidTemplate=!chosen||values.length!==chosen.bodyParameterCount||values.some(v=>!v.trim());
+  const cannotSend=busy||(note?!text.trim():locked||selected?.channel==='storia'||(showTemplates?invalidTemplate:!text.trim()&&!attachment));
+  const templateButton=selected?.channel==='whatsapp'&&<button type="button" aria-label="Trimite șablon WhatsApp" aria-expanded={showTemplates}
+    title={attachment?'Elimină atașamentul pentru a alege un șablon':'Trimite șablon WhatsApp'} disabled={busy||!!attachment}
+    onClick={()=>{toggleKind(false);setShowTemplates(!showTemplates);}}
+    className={'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:opacity-40 '+(showTemplates?'bg-emerald-600 text-white':'bg-emerald-50 text-emerald-800 hover:bg-emerald-100')}>
+    <LayoutTemplate size={16}/>
+  </button>;
+  const templatePicker=showTemplates&&selected?.channel==='whatsapp'&&!note&&<div className="mb-2 max-h-[34dvh] space-y-2 overflow-auto rounded-2xl border border-emerald-100 bg-emerald-50/60 p-3 text-sm text-slate-800">
+    <div className="flex items-center justify-between"><strong>Șablon WhatsApp</strong><button type="button" className="p-1" aria-label="Închide șabloanele" onClick={()=>toggleKind(false)}><X size={16}/></button></div>
+    {loadingTemplates?<p role="status">Se încarcă șabloanele…</p>:templates.length?<select className={field+' w-full'} aria-label="Șablon WhatsApp" value={template} onChange={e=>{setTemplate(e.target.value);setParameters('');setEstimate('');}}>
+      <option value="">Alege un șablon aprobat</option>{templates.map(t=><option key={t.name+'|'+t.language} value={t.name+'|'+t.language}>{t.name} · {t.language}</option>)}
+    </select>:<p>{templateError||'Nu există șabloane aprobate și compatibile pentru acest număr.'}</p>}
+    {!!chosen?.bodyParameterCount&&<label className="block text-xs">{chosen.bodyParameterCount===1?'O valoare pentru șablon':chosen.bodyParameterCount+' valori, câte una pe rând'}<Textarea aria-label="Parametri șablon" className="mt-1 bg-white" value={parameters} onChange={e=>{setParameters(e.target.value);setEstimate('');}}/></label>}
+    {preview&&<p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-none bg-white p-3 shadow-sm">{preview}</p>}
+  </div>;
+  const ownerTools=<>{locked&&!note&&<p className="mb-2 text-xs font-medium text-amber-800">Expedieri blocate · poți previzualiza șabloanele.</p>}
+    {owner?.proposal&&selected&&!note&&!showTemplates&&<OwnerProposal key={owner.id+owner.proposal.replyId} proposal={owner.proposal} locked={locked} busy={busy} approve={body=>act(async()=>{
+       await api('prospecting','POST',{action:'approve',id:owner.id,replyId:owner.proposal!.replyId,text:body});await open(selected.id);
+    })}/>}</>;
+
   const attentionCount = rows.filter(row => row.needsReply).length;
   const unreadCount = user ? rows.filter(row => row.lastInboundAt && (!row.readBy?.[user.uid] || row.lastInboundAt > row.readBy[user.uid])).length : 0;
 
@@ -271,9 +327,9 @@ export default function InboxWorkspace() {
             <div className="min-w-0 flex-1"><h2 className="truncate text-sm font-bold text-[#17304a]">{selected.name}</h2><p className="truncate text-[11px] text-slate-500">{CHANNEL_LABELS[selected.channel]} · {statusLabel[selected.status]}</p></div>
             <button type="button" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600" aria-label="Detalii client" onClick={() => setDetailsOpen(true)}><UserRound className="h-5 w-5" /></button>
           </header>
-          {associatedProperty && selectedPropertyId && <Link href={'/properties/' + selectedPropertyId} className="flex shrink-0 items-center gap-2 border-b border-emerald-100 bg-white/95 px-3 py-2">
+          {associatedProperty && propertyLink && <Link href={propertyLink} className="flex shrink-0 items-center gap-2 border-b border-emerald-100 bg-white/95 px-3 py-2">
             <span className="flex h-10 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 text-slate-400">{propertyImage ? <Image src={propertyImage} alt={associatedProperty.title || 'Proprietate'} width={44} height={40} unoptimized className="h-full w-full object-cover" /> : <Building2 className="h-5 w-5" />}</span>
-            <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-[#17304a]">{associatedProperty.title}</strong><span className="block truncate text-[11px] text-slate-500">{[associatedProperty.location || associatedProperty.address, associatedProperty.rooms ? associatedProperty.rooms + ' camere' : null, associatedProperty.squareFootage ? associatedProperty.squareFootage + ' m²' : null].filter(Boolean).join(' · ')}</span></span>
+            <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-[#17304a]">{associatedProperty.title}</strong><span className="block truncate text-[11px] text-slate-500">{propertyDetails .slice(0,3).filter(Boolean).join(' · ')}</span></span>
             <ArrowRight className="h-4 w-4 shrink-0 text-emerald-700" />
           </Link>}
           {error && <div role="alert" className="shrink-0 bg-amber-50 px-3 py-2 text-xs text-amber-800">{error}</div>}
@@ -284,12 +340,12 @@ export default function InboxWorkspace() {
             {!messages.length && !notes.length && <p className="py-16 text-center text-xs text-slate-500">Conversația începe aici.</p>}
           </div>
           <div className="shrink-0 border-t border-slate-200 bg-[#f7faf9] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
-            <div className="mb-2 flex items-center gap-1"><button type="button" onClick={() => setNote(false)} className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (!note ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-slate-500')}>Răspuns</button><button type="button" onClick={() => setNote(true)} className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (note ? 'bg-amber-100 text-amber-800' : 'bg-white text-slate-500')}>Notă internă</button><details className="group relative ml-auto shrink-0 text-slate-600"><summary className="flex cursor-pointer list-none items-center gap-0.5 whitespace-nowrap rounded-full bg-white px-2 py-1 text-[10px] font-semibold [&::-webkit-details-marker]:hidden">Mai multe opțiuni<ChevronDown className="h-3 w-3 transition group-open:rotate-180" /></summary><div className="absolute bottom-full right-0 z-20 mb-2 flex max-h-[min(45dvh,360px)] w-[min(86vw,320px)] flex-wrap gap-2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">{['messenger', 'instagram'].includes(selected.channel) && <Button size="sm" variant="outline" disabled={busy} onClick={() => act(async () => { await api('conversations/' + selected.id + '/sync', 'POST', {}); await open(selected.id); })}>Sincronizează istoricul</Button>}{!note && selected.channel !== 'storia' && <Button size="sm" variant="outline" disabled={busy} onClick={() => act(async () => { const result = await api('conversations/' + selected.id + '/preview', 'POST', buildMessage()); setEstimate('Previzualizare: ' + (result.renderedText || '[fără text]') + ' · Cost estimat: ' + (result.estimate.amountMicros / 1000000).toFixed(4) + ' ' + result.estimate.currency + ' · ' + result.estimate.category); })}>Verifică trimiterea</Button>}{selected.externalUrl && <Button size="sm" variant="outline" asChild><a href={selected.externalUrl} target="_blank" rel="noreferrer">Deschide în Storia</a></Button>}<Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => patch({ read: true }))}>Marchează citit</Button></div></details></div>
-            {selected.channel === 'whatsapp' && !note && <div className="mb-2"><select className={field + ' w-full'} aria-label="Șablon WhatsApp" value={template} onChange={event => { setTemplate(event.target.value); setEstimate(''); }}><option value="">Mesaj liber</option>{templates.map(item => <option key={item.name + '|' + item.language} value={item.name + '|' + item.language}>{item.name} ({item.language})</option>)}</select>{template && <Textarea className="mt-2 text-base" aria-label="Parametri șablon" placeholder="Valori șablon, câte una pe linie" value={parameters} onChange={event => setParameters(event.target.value)} />}</div>}
+            <div className="mb-2 flex items-center gap-1"><button type="button" onClick={() => toggleKind(false)} className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (!note && !showTemplates ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-slate-500')}>Răspuns</button><button type="button" onClick={() => toggleKind(true)} className={'rounded-full px-2.5 py-1 text-[10px] font-semibold ' + (note ? 'bg-amber-100 text-amber-800' : 'bg-white text-slate-500')}>Notă internă</button>{templateButton}<details className="group relative ml-auto shrink-0 text-slate-600"><summary className="flex cursor-pointer list-none items-center gap-0.5 whitespace-nowrap rounded-full bg-white px-2 py-1 text-[10px] font-semibold [&::-webkit-details-marker]:hidden">Mai multe opțiuni<ChevronDown className="h-3 w-3 transition group-open:rotate-180" /></summary><div className="absolute bottom-full right-0 z-20 mb-2 flex max-h-[min(45dvh,360px)] w-[min(86vw,320px)] flex-wrap gap-2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">{['messenger', 'instagram'].includes(selected.channel) && <Button size="sm" variant="outline" disabled={busy} onClick={() => act(async () => { await api('conversations/' + selected.id + '/sync', 'POST', {}); await open(selected.id); })}>Sincronizează istoricul</Button>}{!note && selected.channel !== 'storia' && <Button size="sm" variant="outline" disabled={busy} onClick={() => act(async () => { const result = await api('conversations/' + selected.id + '/preview', 'POST', buildMessage()); setEstimate('Previzualizare: ' + (result.renderedText || '[fără text]') + ' · Cost estimat: ' + (result.estimate.amountMicros / 1000000).toFixed(4) + ' ' + result.estimate.currency + ' · ' + result.estimate.category); })}>Verifică trimiterea</Button>}{selected.externalUrl && <Button size="sm" variant="outline" asChild><a href={selected.externalUrl} target="_blank" rel="noreferrer">Deschide în Storia</a></Button>}<Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => patch({ read: true }))}>Marchează citit</Button></div></details></div>
+              {ownerTools}{templatePicker}
             <div className="flex items-center gap-2">
-              {!note && !template && selected.channel !== 'storia' && <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white text-slate-600 shadow-sm" aria-label="Atașează fișier"><Paperclip className="h-5 w-5" /><input className="sr-only" type="file" accept="image/jpeg,image/png,application/pdf" disabled={busy} onChange={event => { const file = event.target.files?.[0]; if (file) act(() => upload(file)); event.target.value = ''; }} /></label>}
-              <Textarea ref={mobileComposerRef} onFocus={() => window.requestAnimationFrame(scrollMobileToLatest)} aria-label={note ? 'Notă internă' : 'Mesaj către client'} className="max-h-28 min-h-11 flex-1 resize-none rounded-[22px] border-0 bg-white px-4 py-3 text-base shadow-sm focus-visible:ring-emerald-300" value={text} onChange={event => { setText(event.target.value); setEstimate(''); }} placeholder={note ? 'Scrie o notă...' : 'Scrie un mesaj...'} />
-              <Button size="icon" className="h-11 w-11 shrink-0 rounded-full bg-emerald-600 text-white hover:bg-emerald-700" aria-label={note ? 'Salvează nota' : 'Trimite mesajul'} disabled={busy || (!text.trim() && !template && !attachment) || (!note && selected.channel === 'storia')} onClick={() => act(send)}><Send className="h-5 w-5" /></Button>
+              {!note && !showTemplates && selected.channel !== 'storia' && <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white text-slate-600 shadow-sm" aria-label="Atașează fișier"><Paperclip className="h-5 w-5" /><input className="sr-only" type="file" accept="image/jpeg,image/png,application/pdf" disabled={busy} onChange={event => { const file = event.target.files?.[0]; if (file) act(() => upload(file)); event.target.value = ''; }} /></label>}
+              {showTemplates?<span className="min-w-0 flex-1 truncate text-sm font-medium text-emerald-800">{chosen?.name||'Alege un șablon'}</span>:<Textarea ref={mobileComposerRef} onFocus={() => window.requestAnimationFrame(scrollMobileToLatest)} aria-label={note ? 'Notă internă' : 'Mesaj către client'} className="max-h-28 min-h-11 flex-1 resize-none rounded-[22px] border-0 bg-white px-4 py-3 text-base shadow-sm focus-visible:ring-emerald-300" value={text} onChange={event => { setText(event.target.value); setEstimate(''); }} placeholder={note ? 'Scrie o notă...' : 'Scrie un mesaj...'} />}
+              <Button size="icon" className="h-11 w-11 shrink-0 rounded-full bg-emerald-600 text-white hover:bg-emerald-700" aria-label={note ? 'Salvează nota' : showTemplates?'Trimite șablonul':'Trimite mesajul'} disabled={cannotSend} onClick={() => act(send)}><Send className="h-5 w-5" /></Button>
             </div>
             {attachment && <button type="button" className="mt-2 text-xs text-emerald-700" onClick={() => setAttachment(null)}>{attachment.name} · Elimină</button>}
             {estimate && <p className="mt-2 text-xs text-emerald-700">{estimate}</p>}
@@ -385,13 +441,13 @@ export default function InboxWorkspace() {
                 </div>
                 <div className="flex items-center gap-2"><Button size="sm" variant="outline" className="rounded-full border-slate-200 bg-white" disabled={busy} onClick={() => act(() => patch({ read: true }))}><CheckCheck className="h-4 w-4" /> <span className="hidden sm:inline">Marchează citit</span></Button><Button size="sm" variant="outline" className="rounded-full border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100" onClick={() => setDetailsOpen(true)}><UserRound className="h-4 w-4" /> Detalii client</Button></div>
               </div>
-              {associatedProperty && selectedPropertyId && <Link href={'/properties/' + selectedPropertyId} className="group flex shrink-0 items-center gap-3 border-b border-slate-100 bg-gradient-to-r from-cyan-50/70 via-white to-emerald-50/60 px-4 py-2.5 transition hover:from-cyan-50 hover:to-emerald-50 sm:px-5">
+              {associatedProperty && propertyLink && <Link href={propertyLink} className="group flex shrink-0 items-center gap-3 border-b border-slate-100 bg-gradient-to-r from-cyan-50/70 via-white to-emerald-50/60 px-4 py-2.5 transition hover:from-cyan-50 hover:to-emerald-50 sm:px-5">
                 <span className="flex h-12 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 text-slate-400">
                   {propertyImage ? <Image src={propertyImage} alt={associatedProperty.title || 'Proprietate'} width={56} height={48} unoptimized className="h-full w-full object-cover" /> : <Building2 className="h-5 w-5" />}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-[#17304a]">{associatedProperty.title || 'Proprietate asociată'}</span>
-                  <span className="mt-0.5 block truncate text-xs text-slate-500">{[associatedProperty.location || associatedProperty.address, associatedProperty.rooms ? associatedProperty.rooms + ' camere' : null, associatedProperty.squareFootage ? associatedProperty.squareFootage + ' m²' : null, Number.isFinite(associatedProperty.price) ? new Intl.NumberFormat('ro-RO', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(associatedProperty.price) : null].filter(Boolean).join(' · ')}</span>
+                  <span className="mt-0.5 block truncate text-xs text-slate-500">{propertyDetails.filter(Boolean).join(' · ')}</span>
                 </span>
                 <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-emerald-700" />
               </Link>}
@@ -408,20 +464,20 @@ export default function InboxWorkspace() {
               </div>
               <div className="shrink-0 border-t border-slate-100 bg-white p-3 sm:p-4">
                 <div className="mb-2 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1">
-                  <button type="button" onClick={() => setNote(false)} className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ' + (!note ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500 hover:text-slate-700')}>Răspuns către client</button>
-                  <button type="button" onClick={() => setNote(true)} className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ' + (note ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500 hover:text-slate-700')}>Notă internă</button>
+                  <button type="button" onClick={() => toggleKind(false)} className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ' + (!note && !showTemplates ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500 hover:text-slate-700')}>Răspuns către client</button>
+                  <button type="button" onClick={() => toggleKind(true)} className={'shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ' + (note ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500 hover:text-slate-700')}>Notă internă</button>{templateButton}
                   <span className="mx-1 h-5 w-px shrink-0 bg-slate-200" aria-hidden="true" />
-                  {!note && !template && selected.channel !== 'storia' && <label title="JPEG, PNG sau PDF, maximum 10 MB" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:border-emerald-200 hover:text-emerald-700"><Paperclip className="h-3.5 w-3.5" /> Atașează<input className="sr-only" type="file" accept="image/jpeg,image/png,application/pdf" disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) act(() => upload(file)); e.target.value = ''; }} /></label>}
+                  {!note && !showTemplates && selected.channel !== 'storia' && <label title="JPEG, PNG sau PDF, maximum 10 MB" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:border-emerald-200 hover:text-emerald-700"><Paperclip className="h-3.5 w-3.5" /> Atașează<input className="sr-only" type="file" accept="image/jpeg,image/png,application/pdf" disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) act(() => upload(file)); e.target.value = ''; }} /></label>}
                   {attachment && <button type="button" className="shrink-0 rounded-full bg-emerald-50 px-3 py-1.5 text-xs text-emerald-700" onClick={() => setAttachment(null)}>{attachment.name} · Elimină</button>}
                   {['messenger', 'instagram'].includes(selected.channel) && <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-full text-xs" disabled={busy} onClick={() => act(async () => { await api('conversations/' + selected.id + '/sync', 'POST', {}); await open(selected.id); })}>Sincronizează istoricul</Button>}
                   <span className="min-w-1 flex-1" />
-                  {!note && selected.channel !== 'storia' && <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-full text-xs" disabled={busy} onClick={() => act(async () => { const d = await api('conversations/' + selected.id + '/preview', 'POST', buildMessage()); setEstimate('Previzualizare: ' + (d.renderedText || '[fără text]') + ' · Cost estimat: ' + (d.estimate.amountMicros / 1000000).toFixed(4) + ' ' + d.estimate.currency + ' · ' + d.estimate.category); })}>Verifică trimiterea</Button>}
+                  {!note && selected.channel !== 'storia' && <Button size="sm" variant="outline" className="h-8 shrink-0 rounded-full text-xs" disabled={busy||showTemplates&&invalidTemplate} onClick={() => act(async () => { const d = await api('conversations/' + selected.id + '/preview', 'POST', buildMessage()); setEstimate('Previzualizare: ' + (d.renderedText || '[fără text]') + ' · Cost estimat: ' + (d.estimate.amountMicros / 1000000).toFixed(4) + ' ' + d.estimate.currency + ' · ' + d.estimate.category); })}>Verifică trimiterea</Button>}
                   {selected.externalUrl && <Button size="sm" asChild variant="outline" className="h-8 shrink-0 rounded-full text-xs"><a href={selected.externalUrl} target="_blank" rel="noreferrer">Deschide în Storia <ExternalLink className="h-3.5 w-3.5" /></a></Button>}
                 </div>
-                {selected.channel === 'whatsapp' && !note && <div className="mb-2 space-y-2"><select className={field + ' w-full'} aria-label="Șablon WhatsApp" value={template} onChange={e => { setTemplate(e.target.value); setEstimate(''); }}><option value="">Mesaj liber</option>{templates.map(item => <option key={item.name + '|' + item.language} value={item.name + '|' + item.language}>{item.name} ({item.language})</option>)}</select>{template && <Textarea aria-label="Parametri șablon" className="rounded-xl" placeholder="Valorile șablonului, câte una pe linie" value={parameters} onChange={e => setParameters(e.target.value)} />}</div>}
+              {ownerTools}{templatePicker}
                 <div className="flex items-center gap-2">
-                  <Textarea aria-label={note ? 'Notă internă' : 'Mesaj către client'} className={'min-h-[76px] min-w-0 flex-1 resize-none rounded-2xl border-slate-200 p-3 focus-visible:ring-emerald-400/30 ' + (note ? 'bg-amber-50/60' : 'bg-[#fbfdfd]')} value={text} onChange={e => { setText(e.target.value); setEstimate(''); }} placeholder={note ? 'Scrie o notă pentru echipă...' : 'Scrie un răspuns pentru client...'} />
-                  <Button size="sm" className="h-11 shrink-0 rounded-full bg-emerald-400 px-5 text-emerald-950 hover:bg-emerald-500" disabled={busy || (!text.trim() && !template && !attachment) || (!note && selected.channel === 'storia')} onClick={() => act(send)}>{note ? 'Salvează nota' : 'Trimite'} <Send className="h-3.5 w-3.5" /></Button>
+              {showTemplates?<span className="min-w-0 flex-1 truncate text-sm font-medium text-emerald-800">{chosen?.name||'Alege un șablon'}</span>:<Textarea aria-label={note ? 'Notă internă' : 'Mesaj către client'} className={'min-h-[76px] min-w-0 flex-1 resize-none rounded-2xl border-slate-200 p-3 focus-visible:ring-emerald-400/30 ' + (note ? 'bg-amber-50/60' : 'bg-[#fbfdfd]')} value={text} onChange={e => { setText(e.target.value); setEstimate(''); }} placeholder={note ? 'Scrie o notă pentru echipă...' : 'Scrie un răspuns pentru client...'} />}
+                  <Button size="sm" className="h-11 shrink-0 rounded-full bg-emerald-400 px-5 text-emerald-950 hover:bg-emerald-500" disabled={cannotSend} onClick={() => act(send)}>{note ? 'Salvează nota' : showTemplates?'Trimite șablonul':'Trimite'} <Send className="h-3.5 w-3.5" /></Button>
                 </div>
                 {estimate && <p className="mt-2 text-xs text-emerald-700">{estimate}</p>}
               </div>

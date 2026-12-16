@@ -37,6 +37,7 @@ async function handle(request: Request) {
   const items = root.collection('items');
   if (request.method === 'GET') {
     const cursor = new URL(request.url).searchParams.get('cursor');
+    const focus = new URL(request.url).searchParams.get('listingId');
     let query = (admin ? items : items.where('uid','==',uid)).orderBy('addedAt','desc');
     if (cursor) {
       const after = await items.doc(docId.parse(cursor)).get();
@@ -56,6 +57,10 @@ async function handle(request: Request) {
     const now = Date.now();
     const {used,own,available,next} = quota(config.get('slots') || [],s.hourly,uid,limit,now);
     const page = rows.docs.slice(0,50);
+    if(focus&&!cursor&&!page.some(d=>d.id===focus)){
+      const match=await items.doc(docId.parse(focus)).get();
+      if(match.exists&&(admin||match.get('uid')===uid))page.unshift(match as typeof page[number]);
+    }
     const chats = !admin ? page.filter(d=>d.get('conversationId')).map(d=>collectionFor(ctx,'conversations').doc(d.get('conversationId'))) : [];
     const hidden = new Set(chats.length ? (await db.getAll(...chats)).filter(c=>!c.exists || c.get('assigneeId') && c.get('assigneeId')!==uid).map(c=>c.id) : []);
     return {admin,manager,account,uid,limit,used,own,available,next,lagSeconds:config.get('lagSeconds')||0,backlog:config.get('backlog')||0,
@@ -74,7 +79,7 @@ async function handle(request: Request) {
         const {finance,financeVersion,...row}=d.data();
         return {...row,id:d.id,...(admin?{finance,financeVersion}:{})};
       }),
-      cursor:rows.size>50 ? page[49].id : null};
+      cursor:rows.size>50 ? rows.docs[49].id : null};
   }
   if(request.headers.get('content-type')?.includes('multipart/form-data')) {
     if(Number(request.headers.get('content-length'))>11*1024*1024) throw new CommunicationError('PDF prea mare.');

@@ -1,7 +1,14 @@
 'use client';
 
 import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { MessageCircle, Settings2, RefreshCw, Pause, Play, ExternalLink, CheckCircle2,Search,SlidersHorizontal,LockKeyhole,ArrowLeft,ArrowRight,ChevronRight,ChevronDown,LayoutTemplate,ChartNoAxesCombined,FileText,ShieldCheck,Sparkles,House,Inbox,Users,Send,Link2,Clock3,Check as Tick,CheckCheck,PanelRight,FlaskConical,Wallet,X,Activity } from 'lucide-react';
+import '@/components/communications/whatsapp-studio.css';
+import '@/components/communications/whatsapp-studio-v2.css';
+import './prospecting-studio.css';
+import Link from 'next/link';
+import {MessageCircle,Settings2,RefreshCw,Pause,Play,ExternalLink,CheckCircle2,Search,SlidersHorizontal,
+ LockKeyhole,ArrowLeft,ArrowRight,ChevronRight,LayoutTemplate,ChartNoAxesCombined,FileText,ShieldCheck,
+ Sparkles,House,Inbox,Users,Send,Link2,Clock3,Check as Tick,FlaskConical,Wallet,X,Activity,KeyRound,MapPin,
+ ArrowUpRight,Building2,Handshake,Layers3,LayoutGrid,List,FolderOpen,BadgeCheck} from 'lucide-react';
 import type {BotChoice} from '@/lib/communications/prospecting/discovery';
 import { addressQuestion,contractText,termsQuestion,testTemplateName,asksCollaboration,invitation,terms,signing,requestRLV } from '@/lib/communications/prospecting/collaboration';
 import {displayAddress,type OwnerAddress} from '@/lib/communications/prospecting/owner-address';
@@ -39,32 +46,47 @@ type Data = {
 type Template = {providerId?:string;updatedAt?:string;editable?:boolean;name:string;language:string;bodyParameterCount:number;components:{type:string;text?:string}[];status:string;sendable:boolean;category:string};
 type Report = Awaited<ReturnType<typeof import('@/lib/communications/prospecting/report').report>>;
 type Run = (action:string,payload?:Record<string,unknown>)=>Promise<any>;
-const style='rounded-xl border border-border bg-card px-3 py-2.5 text-sm font-normal min-w-0 max-w-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/60';
+const dots={backgroundImage:'radial-gradient(#698d791c 1px, transparent 1px)',backgroundSize:'14px 14px'};
+const style='rounded-xl border border-border bg-white text-[#204638] px-3 py-2.5 text-sm font-normal min-w-0 max-w-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/60';
 const btn=style+' inline-flex items-center justify-center gap-2 !font-medium hover:bg-muted disabled:opacity-45 disabled:cursor-not-allowed';
-const primary=btn+' !border-transparent !bg-[#057963] !text-white hover:!bg-[#066452] shadow-sm';
-const panel='min-w-0 rounded-2xl border bg-card p-4 sm:p-6';
-const muted='text-sm leading-relaxed text-muted-foreground';
+const primary=btn+' !border-transparent !bg-[#0d9663] !text-white hover:!bg-[#066452] shadow-sm';
+const panel='wa-panel wp-panel min-w-0';
+const muted='wp-muted text-sm leading-relaxed';
 const grid='grid gap-4 sm:grid-cols-2 xl:grid-cols-4';
 const iconButton='inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50';
-const paper='bg-[#f3f5ef] dark:bg-[#101f22]';
-const dots={backgroundImage:'radial-gradient(#698d791c 1px, transparent 1px)',backgroundSize:'14px 14px'};
-const navItems=[['inbox','Conversații',Inbox],['templates','Șabloane',LayoutTemplate],['jarvis','Jarvis',Sparkles],['reports','Rapoarte',ChartNoAxesCombined],['account','Setări',Settings2]] as const;
 function ModelPair(){
   return <div className="flex flex-wrap items-center gap-2 text-xs">
     <span className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/10 px-2.5 py-2 text-violet-700 dark:text-violet-300"><Sparkles size={14}/>GPT-6.2 Sol · redactare</span>
     <span className="inline-flex items-center gap-1.5 rounded-lg bg-teal-500/10 px-2.5 py-2 text-teal-800 dark:text-teal-300"><ShieldCheck size={14}/>GPT-6.1 Terra · control</span>
   </div>;
 }
-function WelcomeArt(){
-  return <svg viewBox="0 0 310 166" aria-hidden="true" className="mx-auto w-56 max-w-full sm:w-72" fill="none">
-    <path d="M37 125C-4 71 55 18 115 30c54 9 73-25 128-7 54 18 57 88 10 112-40 20-180 34-216-10Z" fill="#c1e7db" opacity=".58"/>
-    <path d="M24 99Q-2 49 69 37M286 76q21 53-30 65" stroke="#77b8a4" strokeDasharray="4 5" strokeWidth="2"/>
-    <g transform="rotate(-7 105 85)"><path d="M56 35h102q14 0 14 14v65q0 13-14 13H95l-32 19 6-19H56q-14 0-14-14V49q0-14 14-14Z" fill="#fff" stroke="#b3dacc" strokeWidth="2"/>
-    <path d="m75 78 31-25 31 25m-54-4v33h46V74" stroke="#087e6b" strokeWidth="5" strokeLinejoin="round" strokeLinecap="round"/><path d="M100 106V88h13v18" stroke="#087e6b" strokeWidth="4" strokeLinejoin="round"/></g>
-    <g transform="rotate(5 203 89)"><path d="M151 48h97a14 14 0 0 1 14 14v42a14 14 0 0 1-14 14h-6l7 16-29-16h-69a14 14 0 0 1-14-14V62a14 14 0 0 1 14-14Z" fill="#067864"/>
-    <path d="M158 70h78m-78 14h53" stroke="#e2fff4" strokeWidth="6" strokeLinecap="round"/><path d="m218 99 5 5 11-13m-4 12 11-13" stroke="#7eeed0" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></g>
-    <path d="M200 6q0 15-15 15 15 0 15 15 0-15 15-15-15 0-15-15M30 105q0 9-9 9 9 0 9 9 0-9 9-9-9 0-9-9" fill="#009d83"/>
-    <circle cx="266" cy="33" r="5" fill="#efb44e"/><circle cx="123" cy="148" r="4" fill="#69b7a5"/>
+function Villa(){
+  return <svg viewBox="0 0 400 184" className="wp-villa" role="img" aria-label="Ilustrație cu o casă modernă și grădină">
+    <defs>
+      <linearGradient id="wp-sky" x2="0" y2="1"><stop stopColor="#bdeae6"/><stop offset="1" stopColor="#eefbd7"/></linearGradient>
+      <linearGradient id="wp-window" x2=".8" y2="1"><stop stopColor="#214b4a"/><stop offset="1" stopColor="#5a9a8b"/></linearGradient>
+      <pattern id="wp-wood" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#c68e5c"/><path d="M1 0v5" stroke="#996943"/></pattern>
+      <g id="wp-tree"><path fill="#377a55" d="M0 0q-20-10-9-56Q-4-89 2-92q6 0 12 55T0 0Z"/><path stroke="#265a43" strokeWidth="2" d="M0 10v-75M0-33l8-15M0-25l-8-12"/><path fill="#8fbb49" d="M0-89Q-19-40-7-12Q-10-44 0-89"/></g>
+    </defs>
+    <rect width="400" height="184" fill="url(#wp-sky)"/><circle cx="310" cy="41" r="26" fill="#ffda74"/>
+    <path d="M14 37h73c-3-7-12-8-20-8-8-18-27-12-29 1-15-1-20 1-24 7Zm248-12h37c-8-13-19-11-23-4-5-2-10-1-14 4Z" fill="#fffdf3" opacity=".8"/>
+    <path d="M0 125Q78 50 167 105q78 12 153-20 54-23 80 0v99H0" fill="#98c888"/>
+    <path d="M0 135q46-17 137 4t263-22v67H0" fill="#699f56"/>
+    <use href="#wp-tree" x="48" y="146"/><use href="#wp-tree" x="359" y="139"/>
+    <path d="M60 148V84l57-13 142 6 76 24v47" fill="#e1dfc8"/>
+    <path d="M61 86h89v61H61z" fill="#f3edda"/><path d="M73 96h68v51H73z" fill="url(#wp-wood)"/>
+    <path d="M116 88V39h152v52Z" fill="#faf7e9"/><path d="M268 39l37 12v45l-37-8Z" fill="#cfceb9"/>
+    <path d="M111 35h160l40 13-7 4-36-11H111Z" fill="#243f39"/>
+    <path d="M130 48h125v33H130zm32 46h101v52H162z" fill="url(#wp-window)"/>
+    <path d="M137 81l25-33h12l-25 33zm43 65 34-52h20l-36 52Z" fill="#c5e8d8" opacity=".24"/>
+    <path d="M153 48v33m32-33v33m34-33v33m-29 14v52m38-52v52" stroke="#203e3e" strokeWidth="3"/>
+    <path d="M277 52l19 6v27l-19-5Z" fill="#436d65"/><path d="M273 94h32v53h-32z" fill="url(#wp-wood)"/>
+    <path d="M279 145V99h19v46" fill="#294339"/><path d="M145 90h15v58h-15zm118 0h9v58h-9zm41 8h20v48h-20z" fill="#fff9e6"/>
+    <path d="M54 81h220l67 17v6l-69-14H54Z" fill="#2a5147"/><path d="M143 85h131l63 14-67-11H143Z" fill="#ecf1dc"/>
+    <path d="M48 146h288v5H48z" fill="#425d47"/><path d="M121 151h193l43 33H61z" fill="#d9dcbf"/>
+    <path d="M116 151H58l-49 33h73Z" fill="#c6ceb3"/><path d="M190 151l-13 33m85-33 18 33m-163-19h214" fill="none" stroke="#a9baa1"/>
+    <path d="M0 155q12-43 32-19 6-16 20-6 13 10 5 26H0m292 6q0-25 19-16 13-26 35-8 12-36 54-29v53Z" fill="#2f7451"/>
+    <path d="M0 168q19-19 44-9l-39 25H0m314-21q17-26 38-9 24-25 48-5v35h-71Z" fill="#86b649"/>
   </svg>;
 }
 const states:Record<string,string>={selected:'Selectat',connection:'Lipsește conexiunea',phone:'Se caută telefonul',consent:'Verifică acordul',blocked:'Blocat',ready:'Pregătit',queued:'În coadă',deferred:'Amânat',sending:'Se trimite',accepted:'Acceptat de furnizor',delivered:'Livrat',read:'Citit',failed:'Eșuat',unknown:'De reconciliat',error:'Necesită verificare'};
@@ -469,22 +491,14 @@ function Configuration({data,run,area,selectArea,busy}:{data:Data;run:Run;area:s
   const portals=(key:'partners'|'sources')=><div className="flex flex-wrap gap-5">{portal.options.map(p=>
     <Check key={p} title={p} value={s[key].includes(p)} onChange={on=>update({[key]:on?[...s[key],p]:s[key].filter(x=>x!==p)})}/>)}</div>;
   const template=templates.find(t=>t.name===s.template && t.language===s.language);
+  const links=[['account','Cont și buget',Link2],...(data.manager?[['templates','Șabloane',LayoutTemplate]] as const:[]),
+     ['draft','Contract PDF',FileText],...(data.admin?[['selection','Agentul 1',Users],['outreach','Agentul 2',Send],['jarvis','Jarvis',Sparkles]] as const:[]),
+     ...(data.manager?[['test','Test izolat',FlaskConical]] as const:[])] as const;
   if(data.whatChimp?.mode==='test')return <Pilot data={data} run={run} s={s} templates={templates} update={update}/>;
-  const isSetup=!['jarvis','templates'].includes(area);
-  const links=[['account','Cont și buget',Link2],['draft','Contract PDF',FileText],...(data.admin?[['selection','Agentul 1 · Selecție',Users],['outreach','Agentul 2 · Invitații',Send]] as const:[]),...(data.manager?[['test','Test izolat',FlaskConical]] as const:[])] as const;
-  return <div className={isSetup?'grid items-start gap-5 lg:grid-cols-[244px_minmax(0,1fr)]':'min-w-0'}>
-    {isSetup&&<nav aria-label="Setări WhatsApp" className="min-w-0 space-y-4 lg:sticky lg:top-24">
-      <div className="rounded-2xl border bg-card p-2">
-        <h2 className="px-3 py-3 text-xs font-semibold uppercase tracking-widest text-muted-foreground">Configurare</h2>
-        <div className="flex flex-wrap gap-1 lg:flex-col">{links.map(([key,title,Icon])=>
-        <button key={key} type="button" aria-pressed={area===key} onClick={()=>selectArea(key)} className={'flex items-center gap-2 rounded-xl p-3 text-left text-sm font-medium '+(area===key?'bg-teal-500/10 text-teal-800 dark:text-teal-300':'hover:bg-muted')}><Icon size={17}/>{title}</button>)}</div>
-      </div>
-      <div className="hidden rounded-2xl border bg-card p-4 text-sm lg:block">
-       <p className="font-semibold">{s.agencyName}</p><p className={muted}>{s.paused?'Automatizări în pauză':'Automatizări active'}</p>
-       <div className="mt-4 flex justify-between"><span>Invitații / oră</span><strong>{data.used} / {s.hourly}</strong></div>
-       <div className="mt-2 flex justify-between"><span>Buget lunar</span><strong>{data.account.monthly} €</strong></div>
-      </div>
-    </nav>}
+  return <div className="wp-setup">
+    <nav aria-label="Setări prospectare" className="wp-tabs">
+      {links.map(([key,title,Icon])=><button type="button" key={key} aria-current={area===key?'page':undefined} onClick={()=>selectArea(key)}><Icon size={17}/>{title}</button>)}
+    </nav>
     <div className="min-w-0 space-y-4">
       <div hidden={area!=='draft'}><DraftInstructions data={data} run={run}/></div>
     <div hidden={area!=='account'&&area!=='templates'}>{data.manager?<AccountPanel templatesOnly={area==='templates'} data={data} run={run} s={s} update={update} all={all} reload={()=>bump(n=>n+1)} version={version} saved={setVersion}/>:<p className={panel}>Conexiunea agenției este administrată de alt coleg. Poți configura draftul și limita personală.</p>}</div>
@@ -617,52 +631,43 @@ function Configuration({data,run,area,selectArea,busy}:{data:Data;run:Run;area:s
 }
 
 
-type ThreadLine={id:string;text:string;direction:string;createdAt:string;status?:string;attachments?:{name:string}[]};
-function ChatHistory({row}:{row:Row}){
-  const api=useCommunications();
-  const [lines,setLines]=useState<ThreadLine[]>([]),[error,setError]=useState('');
-  const box=useRef<HTMLDivElement>(null);
-  useEffect(()=>{
-    let active=true;
-    if(row.conversationId)api('conversations/'+encodeURIComponent(row.conversationId)+'/messages')
-      .then(result=>{if(active){setLines([...result.messages].reverse());setError('');}})
-      .catch(()=>{if(active)setError('Istoricul nu a putut fi încărcat. Verifică accesul în Inbox.');});
-    return ()=>{active=false;};
-  },[row.conversationId,row.replyId,row.replyState,row.contractStatus,row.lastReply,api]);
-  useEffect(()=>{if(box.current)box.current.scrollTop=box.current.scrollHeight;},[lines]);
-  return <div ref={box} role="log" aria-label="Istoric WhatsApp" className={paper+' min-h-56 flex-1 space-y-3 overflow-y-auto p-4 text-slate-900 dark:text-slate-100 sm:px-7 sm:py-6'} style={dots}>
-    {!row.conversationId?<div className="mx-auto max-w-sm py-12 text-center"><WelcomeArt/><h3 className="text-lg font-semibold">Proprietate selectată</h3><p className={muted+' mt-2'}>{row.reason||'După trimiterea invitației, mesajele vor apărea aici.'}</p></div>:<>
-    {error&&<p role="alert" className="mx-auto w-fit rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{error}</p>}
-    {!error&&!lines.length&&<p className="mx-auto w-fit rounded-lg bg-white/90 p-2 text-sm text-slate-600">{row.lastReply||'Mesajele vor apărea aici.'}</p>}
-    {lines.map((m,i)=><div key={m.id}>
-      {m.createdAt?.slice(0,10)!==lines[i-1]?.createdAt?.slice(0,10)&&<div className="mx-auto my-5 w-fit rounded-lg bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow-sm">{format(m.createdAt).split(',')[0]}</div>}
-      <div className={'w-fit max-w-[88%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed shadow-sm [overflow-wrap:anywhere] sm:max-w-[76%] '+(m.direction==='received'?'rounded-tl-sm bg-white dark:bg-[#202c33]':'ml-auto rounded-tr-sm bg-[#d7f8e9] dark:bg-[#005c4b]')}>
-        {(m.text||'').replaceAll('[DRAFT_PDF]','[Proiect de contract]').replaceAll('[RLV_UPLOAD]','[Încărcare privată]')}
-        {m.attachments?.map((a,i)=><p key={i} className="font-medium">📎 {a.name||'Fișier'}</p>)}
-        <p className="mt-1 flex items-center justify-end gap-1 text-[11px] opacity-75">{format(m.createdAt).slice(-5)} {m.direction==='sent'&&(m.status==='read'||m.status==='delivered'?<CheckCheck aria-label={m.status==='read'?'Citit':'Livrat'} size={15} className={m.status==='read'?'text-sky-600':''}/>:states[m.status||'']||m.status)}</p>
-      </div></div>)}</>}
+
+const rowStatus=(r:Row)=>r.excluded?'Exclus':r.paused?'Suspendat':r.human?'De preluat':r.decision==='does_not_collaborate'?'Nu colaborează':r.closed?'Închis':r.rlv?rlvLabels[r.rlv]:r.termsAcceptedAt?'Condiții acceptate':r.contractSentAt?'Așteaptă acordul':r.addressComplete?'Adresă primită':r.decision==='collaborates'?'Așteaptă adresa':states[r.state]||r.state;
+const inboxLink=(r:Row)=>'/inbox?conversationId='+encodeURIComponent(r.conversationId||'');
+function PropertyPhoto({r}:{r:Row}){
+  const [failed,setFailed]=useState(false);
+  return <div className="wp-photo">
+    {!failed&&r.image?.startsWith('https://')?<img src={r.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<Building2 size={40} strokeWidth={1.4}/>}
+    <span>{r.source||'Anunț'}</span>
   </div>;
 }
-function Avatar({r}:{r:Row}){
-  return r.image?.startsWith('https://')?<img loading="lazy" referrerPolicy="no-referrer" alt="" src={r.image} className="size-11 shrink-0 rounded-2xl object-cover"/>:
-    <span className={'grid size-11 shrink-0 place-items-center rounded-2xl '+(r.human?'bg-amber-500/10 text-amber-600':'bg-teal-500/10 text-teal-600')}><House size={21}/></span>;
-}
-const rowStatus=(r:Row)=>r.excluded?'Exclus':r.paused?'Suspendat':r.human?'De preluat':r.decision==='does_not_collaborate'?'Nu colaborează':r.closed?'Închis':r.rlv?rlvLabels[r.rlv]:r.termsAcceptedAt?'Condiții acceptate':r.contractSentAt?'Așteaptă acordul':r.addressComplete?'Adresă primită':r.decision==='collaborates'?'Așteaptă adresa':states[r.state]||r.state;
-function Prospect({r,run,data,back}:{r:Row;run:Run;data:Data;back:()=>void}){
-  const [draft,setDraft]=useState(r.draft || '');
-  const action=(name:string)=>run(name,{id:r.id});
-  const [detail,toggle]=useState(false);
-  return <article className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
-    <div className="flex items-center gap-2 border-b px-3 py-4 sm:gap-3 sm:px-5">
-      <button aria-label="Înapoi la proprietăți" className={iconButton+' lg:hidden'} onClick={back}><ArrowLeft size={18}/></button>
-      <Avatar r={r}/><div className="min-w-0 flex-1"><h3 className="truncate font-semibold">{r.title||r.phone}</h3>
-      <p className="truncate text-xs text-muted-foreground">{[r.location,r.price,r.phone].filter(Boolean).join(' · ')}</p></div>
-      <button className={btn+' !px-2.5'} aria-expanded={detail} aria-label="Detalii proprietate" onClick={()=>toggle(!detail)}>{detail?<X size={17}/>:<PanelRight size={17}/>}<span className="hidden sm:inline">{detail?'Închide':'Detalii'}</span></button>
+function PropertyCard({r,show,agent}:{r:Row;show:()=>void;agent:string}){
+  const positive=r.decision==='collaborates',caution=r.human||r.blocked||r.state==='failed'||r.state==='blocked'||r.decision==='does_not_collaborate';
+  return <article className="wp-card">
+    <button className="wp-cover" type="button" onClick={show} aria-label={'Deschide fișa · '+r.title}><PropertyPhoto r={r}/></button>
+    <div className="wp-body">
+      <div className="wp-line"><span className={'wp-state '+(caution?'attention':positive?'positive':'')}>{rowStatus(r)}</span>
+        <span className="wp-score" title="Scorul proprietății"><Activity size={14}/>{r.score}/100</span></div>
+      <button type="button" onClick={show} className="wp-title">{r.title||'Proprietate fără titlu'}</button>
+      <p className="wp-location"><MapPin size={14}/>{r.location||'Zonă neprecizată'}</p>
+      <div className="wp-line wp-price"><strong>{r.price||'Preț la cerere'}</strong><span>{r.matches} {r.matches===1?'potrivire':'potriviri'}</span></div>
+      <p className="wp-small">{agent} · {format(r.acceptedAt||r.addedAt)}</p>
+      {r.acceptedAt&&<div className="wp-progress" aria-label="Etapele prospectării">
+        {([['Acord',positive],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done])=>
+          <span key={label} data-done={!!done}>{done&&<Tick size={12}/>} {label}</span>)}</div>}
     </div>
-    {r.acceptedAt&&<ol className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 text-xs sm:px-5">
-      {([['Invitație',r.acceptedAt],['Colaborare',r.decision==='collaborates'],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done],i)=>
-      <li key={label} className={'inline-flex items-center gap-1.5 '+(done?'font-medium text-teal-700 dark:text-teal-300':'text-muted-foreground')}><span className={'grid size-5 place-items-center rounded-full text-[11px] '+(done?'bg-teal-600 text-white':'bg-muted')}>{done?<Tick size={12}/>:i+1}</span>{label}</li>)}</ol>}
-    {detail?<section className="min-h-0 flex-1 space-y-4 overflow-auto bg-muted/30 p-4 sm:p-6">
+    <footer><button className="wa-btn" onClick={show}>Vezi fișa <ChevronRight size={15}/></button>
+      {r.conversationId?<Link className="wa-btn wa-primary" href={inboxLink(r)}><Inbox size={15}/> Inbox <ArrowUpRight size={14}/></Link>:
+        <span className="wp-small">{r.consent?'Acord confirmat':'Verificare contact'}</span>}</footer>
+  </article>;
+}
+function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>void}){
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const dialog=ref.current!;dialog.showModal();return ()=>dialog.close();},[]);
+  const action=(name:string)=>run(name,{id:r.id});
+  return <dialog ref={ref} aria-label="Fișa proprietății" className="wp-sheet" onCancel={close} onClick={e=>{if(e.target===e.currentTarget)close();}}>
+    <div><header><span className="wa-eyebrow"><House size={16}/> FIȘA PROPRIETĂȚII</span><button aria-label="Închide fișa" className={iconButton} onClick={close}><X size={20}/></button></header>
+    <div className="space-y-5 p-5 sm:p-7">
     <div className="flex flex-wrap gap-4">
       {/^https:\/\//.test(r.image)&&<img loading="lazy" referrerPolicy="no-referrer" alt="" src={r.image} className="h-24 w-32 rounded-xl object-cover"/>}
       <div className="min-w-0 flex-1 space-y-1">
@@ -676,9 +681,13 @@ function Prospect({r,run,data,back}:{r:Row;run:Run;data:Data;back:()=>void}){
       </div>
     </div>
     {r.reason&&<p className="text-sm text-amber-700 dark:text-amber-400">{r.reason}</p>}
+    {r.acceptedAt&&<ol className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 text-xs sm:px-5">
+      {([['Invitație',r.acceptedAt],['Colaborare',r.decision==='collaborates'],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done],i)=>
+      <li key={label} className={'inline-flex items-center gap-1.5 '+(done?'font-medium text-teal-700 dark:text-teal-300':'text-muted-foreground')}><span className={'grid size-5 place-items-center rounded-full text-[11px] '+(done?'bg-teal-600 text-white':'bg-muted')}>{done?<Tick size={12}/>:i+1}</span>{label}</li>)}</ol>}
     {r.ownerAddress&&<p className="text-sm"><strong>{r.addressComplete?'Adresă comunicată':'Adresă parțială'}</strong> · {displayAddress(r.ownerAddress)}</p>}
     {r.termsAcceptedAt&&<p className="text-sm">Condiții confirmate · {format(r.termsAcceptedAt)} · „{r.termsQuote}”</p>}
-    {r.intent&&<p className={muted}>Jarvis · {r.intent}{r.summary&&r.summary!==r.lastReply?' · '+r.summary:''}</p>}
+    {r.ownerAI?.verdict==='AGENT'&&<p className="wa-alert">{r.ownerAI.reason}</p>}
+    {r.conversationId&&<Link className="wa-btn wa-primary" href={inboxLink(r)}><Inbox size={16}/>Deschide conversația în Inbox<ArrowUpRight size={15}/></Link>}
     {r.acceptedAt&&<div className="flex flex-wrap items-center gap-3 rounded-xl border p-3 text-sm">
       <strong>{decisions[r.decision||'pending']}</strong>
       {r.decisionQuote&&<span>„{r.decisionQuote}”</span>}
@@ -717,35 +726,24 @@ function Prospect({r,run,data,back}:{r:Row;run:Run;data:Data;back:()=>void}){
     </div>
 
     {data.admin&&!r.test&&r.acceptedAt&&<Contract key={r.financeVersion || 'new'} r={r} run={run}/>}
-    </section>:<>
-      <ChatHistory row={r}/>
-      <div className="space-y-3 border-t p-3 sm:p-4">
-        {r.ownerAI?.verdict==='AGENT'&&<p className="rounded-xl bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">{r.ownerAI.reason}</p>}
-        {r.blocked&&<p role="alert" className="text-sm text-amber-700">{r.blocked}</p>}
-    {r.replyState==='draft' && r.draft && r.uid===data.uid && !r.excluded && <div className="space-y-2">
-      <Label title="Răspuns propus de Jarvis"><textarea className={style} rows={3} readOnly={r.contractPending||r.planRequestPending||r.farewellPending} value={draft} onChange={e=>setDraft(e.target.value)}/></Label>
-      <button className={primary} disabled={!data.deliveryAllowed || data.settings.paused || r.paused || !draft.trim()} onClick={()=>run('approve',{id:r.id,replyId:r.replyId,text:draft})}>Aprobă și trimite</button>
-    </div>}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-2 text-sm font-medium"><Sparkles size={16} className="text-teal-600"/>{rowStatus(r)}{r.ownerAI?.verdict==='OK'&&<span className="text-xs text-muted-foreground">· Verificat de Terra</span>}</span>
-          <div className="flex flex-wrap gap-2">{!r.excluded&&!r.closed&&r.conversationId&&r.acceptedAt&&<button className={btn} onClick={()=>action(r.human?'resume':'takeover')}>{r.human?'Redă lui Jarvis':'Preia conversația'}</button>}
-          {r.conversationId&&<a className={primary} href={'/inbox?conversationId='+encodeURIComponent(r.conversationId)}>Deschide în Inbox <ArrowRight size={15}/></a>}</div>
-        </div>
-      </div></>}
-  </article>;
+    </div></div></dialog>;
 }
 
 export default function ProspectingWhatsApp() {
   const api=useCommunications();
   const {user}=useUser();
   const [data,set]=useState<Data>();
-  const [area,navigate]=useState('inbox'),[selected,pick]=useState(''),[filters,expand]=useState(false),[limits,limitsOpen]=useState(false);
-  const settings=!['inbox','reports'].includes(area);
-  const open=(enabled:boolean)=>navigate(enabled?'account':'inbox');
+  const [area,navigate]=useState('added'),[selected,pick]=useState(''),[filters,expand]=useState(false),[limits,limitsOpen]=useState(false);
+  const settings=!['added','contacted','reports'].includes(area);
+  const open=(enabled:boolean)=>navigate(enabled?'account':'added');
+  const [gridView,setGridView]=useState(true),[sort,sortBy]=useState('recent');
+  const navigation=useRef<HTMLDivElement>(null);
+  const focusApplied=useRef(false);
+  const focusId=useRef('');
   const [error,warn]=useState('');
   const [feedback,notify]=useState('');
   const [busy,lock]=useState(false);
-  const [sent,tab]=useState(true);
+  const sent=area==='contacted';
   const [section,showSection]=useState('');
   const sections:Record<string,string>={active:'Conversații active',accepted:'Colaborări obținute',documents:'Documente în așteptare',ready:'Pregătite',attention:'Necesită intervenție',without:'Fără RLV',closed:'Închise'};
   const [search,find]=useState('');
@@ -760,7 +758,13 @@ export default function ProspectingWhatsApp() {
   const [pages,move]=useState<string[]>(['']);
   const cursor=pages[pages.length-1];
   const refresh=useCallback(async()=>{
-    const result:Data=await api('prospecting'+(cursor?'?cursor='+encodeURIComponent(cursor):''));
+    if(!focusApplied.current)focusId.current=new URLSearchParams(window.location.search).get('listingId')||'';
+    const result:Data=await api('prospecting'+(cursor?'?cursor='+encodeURIComponent(cursor):focusId.current?'?listingId='+encodeURIComponent(focusId.current):''));
+    if(!focusApplied.current){
+      focusApplied.current=true;
+      const chosen=result.items.find(r=>r.id===focusId.current);
+      if(chosen){navigate(chosen.acceptedAt?'contacted':'added');pick(chosen.id);}
+    }
     set(result);return result;
   },[api,cursor]);
   useEffect(()=>{
@@ -777,7 +781,7 @@ export default function ProspectingWhatsApp() {
       const result=await api('prospecting','POST',action==='uploadDraft'?payload.file:{action,...payload});
       if(['discover','checkTest','simulate','analyze','report','financeOptions','previewDraft','viewPlan'].includes(action))return result;
       if(action==='finance')setReport(undefined);
-      if(['prepareTest','closeTest','allowLive'].includes(action)){open(false);move(['']);tab(false);showSection('');find('');filter('');assign('');status('');decide('');since('');}
+      if(['prepareTest','closeTest','allowLive'].includes(action)){open(false);move(['']);showSection('');find('');filter('');assign('');status('');decide('');since('');}
       if(action==='connect'||action==='provisionHook'){
         await refresh().catch(()=>warn('Configurarea a fost salvată. Reîncarcă pagina pentru actualizare.'));
         return result;
@@ -792,38 +796,63 @@ export default function ProspectingWhatsApp() {
   const rows=data.items.filter(r=>(!decision||(r.decision||'pending')===decision)&&(!source||r.source===source)&&(!agent||r.uid===agent)&&(!state||r.state===state)&&
     (!date||localTime(r.addedAt).date>=date)&&[r.title,r.location,r.phone].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const matchesSection=(r:Row,key:string)=>key==='accepted'?r.decision==='collaborates':stage(r)===key;
-  const visible=rows.filter(r=>section?matchesSection(r,section):Boolean(r.acceptedAt)===sent);
-  const contacted=rows.filter(r=>r.acceptedAt).length;
+  const visible=rows.filter(r=>Boolean(r.acceptedAt)===sent&&(!section||matchesSection(r,section))).sort((a,b)=>sort==='score'?b.score-a.score:sort==='matches'?b.matches-a.matches:sort==='old'?a.addedAt-b.addedAt:sent?Date.parse(b.acceptedAt!)-Date.parse(a.acceptedAt!):b.addedAt-a.addedAt);
+  const contacted=data.items.filter(r=>r.acceptedAt),added=data.items.length-contacted.length;
+  const accepted=contacted.filter(r=>r.decision==='collaborates').length;
   const connected=data.connections.find(c=>c.id===data.whatChimp?.connectionId&&c.provider==='whatchimp');
-  const current=visible.find(r=>r.id===selected)||visible[0],mobileChat=!!selected&&!!current;
+  const current=data.items.find(r=>r.id===selected);
   const filterCount=[source,agent,state,decision,date].filter(Boolean).length;
   const clear=()=>{showSection('');find('');filter('');assign('');status('');decide('');since('');pick('');};
-  const go=(key:string)=>{navigate(key);warn('');notify('');limitsOpen(false);};
-  const activeTab=['draft','selection','outreach','test'].includes(area)?'account':area;
+  const go=(key:string)=>{
+    navigate(key);warn('');notify('');limitsOpen(false);showSection('');pick('');
+    if(navigation.current)navigation.current.scrollIntoView({block:'start'});
+  };
+  const tabs=[['added','Proprietăți adăugate',Layers3],['contacted','Proprietăți prospectate',Send],['account','Setări',Settings2],...(data.admin?[['reports','Rapoarte',ChartNoAxesCombined]] as const:[])] as const;
   const draft=data.personalDraft||data.agencyDraft;
   const steps=[['account','Conectează WhatChimp',!!connected,Link2],['templates','Alege invitația aprobată',!!s.template,LayoutTemplate],['draft','Încarcă proiectul de contract',!!draft,FileText],['test','Verifică numărul de test',!!connected?.testWebhook,FlaskConical]] as const;
-  const ready=steps.filter(x=>x[2]).length;
   const searchBar=<div className="flex items-center gap-2"><label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl bg-muted/75 px-3 py-2.5 text-muted-foreground focus-within:ring-2 focus-within:ring-teal-500/60">
     <Search size={16}/><input aria-label="Caută în pagină" className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none" placeholder="Proprietate, zonă sau telefon" value={search} onChange={e=>{find(e.target.value);pick('');}}/>
     </label><button aria-label="Filtre" aria-expanded={filters} className={iconButton+(filterCount||filters?' bg-teal-500/10 text-teal-700':'')} onClick={()=>expand(!filters)}><SlidersHorizontal size={17}/>{filterCount||''}</button></div>;
-  const fields=<div className="grid min-w-0 grid-cols-2 gap-2">
+  const fields=<div className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-3">
           <select className={style} aria-label="Portal" value={source} onChange={e=>{filter(e.target.value);pick('');}}><option value="">Toate portalurile</option>{portal.options.map(p=><option key={p}>{p}</option>)}</select>
           <select className={style} aria-label="Agent" value={agent} onChange={e=>{assign(e.target.value);pick('');}}><option value="">Toți agenții</option>{data.agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
           <select className={style} aria-label="Decizie colaborare" value={decision} onChange={e=>{decide(e.target.value);pick('');}}><option value="">Toate deciziile</option>{Object.entries(decisions).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select>
           <select className={style} aria-label="Stare" value={state} onChange={e=>{status(e.target.value);pick('');}}><option value="">Toate stările</option>{Object.entries(states).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select>
           <input className={style} type="date" aria-label="Adăugate începând cu" value={date} onChange={e=>{since(e.target.value);pick('');}}/>
     <button className="text-sm font-medium text-teal-700 dark:text-teal-300" onClick={clear}>Șterge filtrele</button></div>;
-  return <main className="mx-auto min-w-0 max-w-[1740px] space-y-4 p-3 sm:p-5 lg:px-7">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-[#087e68] text-white shadow-sm"><MessageCircle size={26} strokeWidth={2}/></span>
-        <div className="min-w-0"><h1 className="text-[23px] font-semibold leading-tight tracking-tight">WhatsApp</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className={'size-2 rounded-full '+(connected?'bg-emerald-500':'bg-amber-500')}/>{s.agencyName} · {connected?'WhatChimp conectat':'Conectare în așteptare'}</div></div>
+
+  return <div className="wa-studio wp-studio">
+    <header className="wa-hero">
+      <div className="wa-hero-copy">
+        <div className="wa-eyebrow"><MessageCircle size={16}/> {s.agencyName||'IMODEUS'} · PROPRIETARI</div>
+        <h1>Prospectare <span>WhatsApp.</span></h1>
+        <p>De la primul anunț la o colaborare.<br/>Urmărește fiecare proprietate, de la selecție la releveu.</p>
+        <div className="wa-actions"><Link href="/inbox" className="wa-btn wa-primary"><Inbox size={17}/>Deschide Inbox <ArrowUpRight size={17}/></Link>
+          {data.manager&&<button className="wa-btn" onClick={()=>go(data.whatChimp?.mode==='test'?'test':'templates')}><LayoutTemplate size={17}/>{data.whatChimp?.mode==='test'?'Test izolat':'Șabloane'}</button>}</div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {!data.deliveryAllowed&&<span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-800 dark:text-amber-300"><LockKeyhole size={13}/>Expedieri blocate</span>}
-        <button className={iconButton} title={'Actualizează · '+format(data.lastRun)} aria-label="Actualizează" onClick={()=>{warn('');void refresh().catch(e=>warn(message(e)));}}><RefreshCw size={17}/></button>
-        <button className={btn+' !py-2'} aria-expanded={limits} onClick={()=>limitsOpen(!limits)}><Activity size={16}/>{s.paused?'În pauză':'Activ'}<ChevronDown size={14}/></button>
+      <div className="wa-hero-visual" aria-hidden="true">
+        <div className="wa-composer-art wp-art">
+          <Villa/>
+          <div className="wp-caption"><span className="wa-art-avatar"><House size={21}/></span><div><strong>Proprietăți în lucru</strong><small>{added} {added===1?'adăugată':'adăugate'} · {contacted.length} {contacted.length===1?'prospectată':'prospectate'}</small></div></div>
+        </div>
+        <span className="wa-art-sticker">ACORD · CONTRACT · RELEVEU</span><span className="wa-send-art"><KeyRound size={36} strokeWidth={1.8}/></span>
+      </div>
+    </header>
+    {(data.cursor||cursor)&&<p className="wp-muted pt-4 text-xs">Indicatorii, căutarea și filtrele se aplică proprietăților de pe pagina {pages.length}.</p>}
+    <div className="wa-metrics">
+      {([[Layers3,'Proprietăți adăugate',added,'Înainte de prima invitație','added'],[Building2,'Proprietăți prospectate',contacted.length,'Invitații trimise','contacted'],[Handshake,'Colaborări obținute',accepted,contacted.filter(r=>r.rlv==='complete').length+' cu releveu complet','accepted']] as const).map(([Icon,label,value,hint,key])=>
+        <button key={key} className="wa-metric" onClick={()=>{clear();go(key==='accepted'?'contacted':key);if(key==='accepted')showSection('accepted');}}>
+          <span className="wa-icon"><Icon size={22}/></span><div><span>{label}</span><strong>{value}</strong><small>{hint}</small></div><ArrowUpRight size={17}/></button>)}
+    </div>
+    <div ref={navigation} className="wa-navigation scroll-mt-24">
+      <nav aria-label="Prospectare WhatsApp">{tabs.map(([key,title,Icon])=>
+        <button key={key} aria-current={(settings?'account':area)===key?'page':undefined} onClick={()=>go(key)}><Icon size={17}/>{title}</button>)}</nav>
+      <button className="wa-refresh" disabled={busy} onClick={()=>{warn('');void refresh().catch(e=>warn(message(e)));}}><RefreshCw size={15}/>Actualizează</button>
+    </div>
+    <div className="wp-status">
+      <span><i data-ok={!!connected}/>{connected?'WhatChimp conectat':data.manager?'Conectare în așteptare':s.agencyName||'Contul agenției'}</span>
+      {!data.deliveryAllowed&&<span className="wp-locked"><LockKeyhole size={13}/>Expedieri blocate</span>}
+      <button aria-expanded={limits} onClick={()=>limitsOpen(!limits)}><Clock3 size={15}/>{data.used} / {s.hourly} proprietari pe oră · {s.paused?'În pauză':'Activ'} <SlidersHorizontal size={14}/></button>
         {(!s.paused||data.deliveryAllowed)&&<>
           {(data.admin||data.whatChimp?.uid===data.uid)&&<><button className={s.paused?primary:btn+' text-red-600'} disabled={busy||!data.configured||(s.paused&&data.whatChimp?.mode==='test'&&!data.deliveryAllowed)} onClick={()=>{
             if(!s.paused||window.confirm(data.whatChimp?.mode==='test'?'Pornești testul? Se pot trimite mesaje WhatsApp reale, cu cost, doar către +'+data.whatChimp.phone+'.':'Pornești automatizările salvate? Trimiterile active pot contacta proprietari reali.')) {
@@ -831,8 +860,7 @@ export default function ProspectingWhatsApp() {
             }
           }}>{s.paused?<Play size={16}/>:<Pause size={16}/>}{s.paused?(data.whatChimp?.mode==='test'?'Pornește testul':'Pornește'):'Oprește automatizările'}</button></>}
         </>}
-      </div>
-    </header>
+    </div>
     {limits&&<section className={panel+' space-y-4'}>
       <div className={grid}>{[['Proprietari noi · 60 min',data.used+' / '+s.hourly],['Proprietari noi astăzi',data.today+' / '+s.daily],['Locuri disponibile',data.available],['Buget utilizat',data.account.used.toFixed(2)+' / '+data.account.monthly+' €']].map(([label,v])=><div key={label} className="rounded-xl bg-muted/60 p-4"><p className={muted}>{label}</p><p className="pt-1 text-xl font-semibold">{v}</p></div>)}</div>
       <div className="flex flex-wrap items-end justify-between gap-3"><div className={muted}><p>Ai folosit {data.own} din {data.limit} locuri. Răspunsurile și documentele nu consumă locuri.</p>
@@ -841,10 +869,6 @@ export default function ProspectingWhatsApp() {
         <Label title="Proprietari noi pe oră · limita mea"><input className={style} type="number" min={1} max={s.hourly} required name="limit" key={data.limit} defaultValue={data.limit}/></Label>
         <button className={btn} disabled={busy}>Salvează</button></form>
       </div></section>}
-    <nav aria-label="WhatsApp" className="flex items-center justify-between gap-0 border-b sm:justify-start sm:gap-4">
-      {navItems.filter(([key])=>key==='inbox'||key==='account'||(data.whatChimp?.mode!=='test'&&(key==='templates'?data.manager:data.admin))).map(([key,title,Icon])=>
-        <button key={key} aria-pressed={activeTab===key} onClick={()=>go(key)} className={'inline-flex min-w-0 flex-col items-center gap-1.5 border-b-2 px-1 py-3 text-[11px] font-medium transition sm:flex-row sm:gap-2 sm:px-3 sm:text-sm '+(activeTab===key?'border-teal-600 text-teal-800 dark:text-teal-300':'border-transparent text-muted-foreground hover:text-foreground')}><Icon size={16}/>{title}</button>)}
-    </nav>
     {(error||feedback||data.error)&&<div role="status" className={'sticky top-2 z-10 rounded-lg border bg-background p-3 shadow '+(error||data.error?'text-red-600':'text-emerald-700')}>{error||data.error||feedback}</div>}
     {data.whatChimp?.mode==='test'?<div className="space-y-2 rounded-xl border border-amber-500 p-4 text-sm">
       {!data.deliveryAllowed&&<p role="status" className="font-semibold">Expedierile sunt blocate pe server. Testul poate fi pregătit și verificat fără a trimite mesaje.</p>}
@@ -873,54 +897,48 @@ export default function ProspectingWhatsApp() {
             <FinancialResults result={report.financial}/>
           </div>}
         </details>}
-    </section>:<div className="grid min-w-0 overflow-hidden rounded-[22px] border bg-card shadow-[0_8px_35px_-20px_rgba(16,66,59,.25)] lg:h-[max(580px,calc(100dvh-250px))] lg:grid-cols-[minmax(310px,29%)_minmax(0,1fr)]">
-      <aside className={(mobileChat||!data.items.length?'hidden':'flex')+' min-h-0 min-w-0 flex-col lg:flex lg:border-r'}>
-        <div className="space-y-3 p-4">
-          <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold tracking-tight">Proprietari</h2>
-          <button className="inline-flex items-center gap-1 rounded-lg bg-teal-500/10 px-2 py-1 text-xs font-medium text-teal-800 dark:text-teal-300" onClick={()=>limitsOpen(!limits)} title="Vezi limita de contactare"><Clock3 size={13}/>{data.used} / {s.hourly} pe oră</button></div>
-          {searchBar}
-          {filters&&fields}
-          <div className="flex gap-1 rounded-xl bg-muted/75 p-1">{['Conversații','Selectate'].map((title,i)=>
-          <button key={title} aria-label={i?'Proprietăți adăugate':'Proprietăți prospectate'} aria-pressed={!section&&sent===!i} onClick={()=>{showSection('');tab(!i);pick('');}} className={'min-w-0 flex-1 rounded-lg px-2 py-2 text-[13px] font-medium '+(!section&&sent===!i?'bg-card text-foreground shadow-sm':'text-muted-foreground')}>{title} <span className="ml-1 text-xs opacity-70">{i?rows.length-contacted:contacted}</span></button>)}</div>
-          <select aria-label="Filtrează după etapă" className="w-full cursor-pointer bg-card px-1 text-sm font-medium outline-offset-2" value={section} onChange={e=>{showSection(e.target.value);pick('');}}>
-            <option value="">{sent?'Toate conversațiile':'Toate proprietățile selectate'}</option>
-            {Object.entries(sections).map(([k,label])=><option key={k} value={k}>{label} · {rows.filter(r=>matchesSection(r,k)).length}</option>)}
-          </select>
+    </section>:<div className="wa-main-grid wp-workspace">
+      <main>
+        <div className="wa-section-heading">
+          <div><h2>{sent?'Proprietăți prospectate':'Proprietăți adăugate'}</h2><p>{sent?'Urmărește colaborările, contractele și documentele.':'Verifică proprietățile selectate înainte de contactare.'}</p></div>
+          <div className="wp-switch">{([[true,LayoutGrid,'Grilă'],[false,List,'Listă']] as const).map(([v,Icon,label])=><button key={label} aria-label={label} aria-pressed={gridView===v} onClick={()=>setGridView(v)}><Icon size={17}/></button>)}</div>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto border-t px-2 py-2">
-          {visible.map(r=><button key={r.id} aria-pressed={current?.id===r.id} onClick={()=>pick(r.id)} className={'mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-4 text-left '+(current?.id===r.id?'bg-teal-500/[.1]':'hover:bg-muted')}>
-            <Avatar r={r}/><span className="min-w-0 flex-1"><strong className="block truncate text-[14px] font-semibold">{r.title||r.phone||'Proprietate'}</strong>
-              <span className="my-1 block truncate text-[13px] text-muted-foreground">{r.lastReply||r.location||r.source}</span>
-              <span className={'block truncate text-xs font-medium '+(r.human?'text-amber-700':'text-teal-700 dark:text-teal-300')}>{rowStatus(r)}</span></span><ChevronRight size={15} className="shrink-0 text-muted-foreground"/></button>)}
-          {!visible.length&&<div className="mx-auto max-w-64 px-3 py-6 text-center">
-            <Inbox className="mx-auto mb-2 text-muted-foreground/60" size={25}/><p className="text-sm font-medium">{data.items.length?'Niciun rezultat':'Nicio conversație încă'}</p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{data.items.length?'Încearcă o altă categorie sau elimină filtrele.':'Aici apar proprietarii după prima invitație.'}</p>
-            {!!(search||section||filterCount)&&<button className={btn+' mt-3'} onClick={clear}>Resetează</button>}
-            {!section&&!!rows.length&&<button className="mt-3 text-sm text-teal-700" onClick={()=>tab(!sent)}>{sent?'Vezi proprietățile selectate':'Vezi conversațiile'}</button>}</div>}
-        </div>
-
-        {(pages.length>1||data.cursor)&&<div className="flex items-center justify-between border-t p-2 text-xs"><button className={iconButton} aria-label="Pagina anterioară" disabled={pages.length===1} onClick={()=>{pick('');move(pages.slice(0,-1));}}><ArrowLeft size={16}/></button>Pagina {pages.length}<button className={iconButton} aria-label="Pagina următoare" disabled={!data.cursor} onClick={()=>{pick('');move([...pages,data.cursor!]);}}><ArrowRight size={16}/></button></div>}
-        <button className="flex items-center gap-3 border-t px-5 py-4 text-left" onClick={()=>go(data.admin?'jarvis':'account')}>
-          <span className="grid size-9 place-items-center rounded-xl bg-violet-500/10 text-violet-600"><Sparkles size={18}/></span>
-          <span className="min-w-0 flex-1"><strong className="block text-sm">Jarvis</strong><span className="block truncate text-xs text-muted-foreground">{s.mode==='off'?'Oprit':s.mode==='assisted'?'Aprobare manuală':'Răspuns automat'} · {s.paused?'În pauză':'Activ'}</span></span><ChevronRight size={16}/></button>
-      </aside>
-      {current?<div className={(mobileChat?'flex':'hidden')+' h-[max(580px,calc(100dvh-225px))] min-h-0 min-w-0 lg:flex lg:h-full'}>
-        <Prospect key={current.id+'-'+current.replyId} r={current} data={data} run={run} back={()=>pick('')}/></div>:
-        <section className={paper+' flex min-h-0 flex-col items-center overflow-auto border-t p-5 sm:p-8 lg:border-0'} style={dots}>
-          <div className="my-auto w-full max-w-[500px] space-y-4">
-            <div className="text-center"><WelcomeArt/>
-              <h2 className="mt-2 text-[24px] font-semibold tracking-tight">{data.items.length?'Alege o conversație':ready===steps.length?'Pregătit pentru primul mesaj':'Pregătește prima conversație'}</h2>
-              <p className={muted+' mx-auto mt-1 max-w-md'}>{data.items.length?'Schimbă selecția din listă pentru a vedea istoricul.':'Urmărește într-un singur loc acordul proprietarului, contractul și releveul.'}</p>
-            </div>
-            {data.manager&&!data.items.length&&<div className="overflow-hidden rounded-2xl border bg-card p-2 shadow-sm">
-              <div className="flex items-center gap-3 px-3 py-2 text-xs font-medium text-muted-foreground"><span>Configurare · {ready} din {steps.length}</span><div className="flex flex-1 gap-1">{steps.map(([k,,done])=><i key={k} className={'h-1 flex-1 rounded-full '+(done?'bg-teal-500':'bg-muted')}/>)}</div></div>
-              {steps.map(([key,title,done,Icon])=><button key={key} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm hover:bg-muted" onClick={()=>go(key)}>
-                <Icon size={17} className="shrink-0 text-muted-foreground"/><span className="flex-1 font-medium">{title}</span>
-                {done?<CheckCircle2 size={18} className="text-teal-600"/>:<ChevronRight size={16} className="text-muted-foreground"/>}</button>)}
-            </div>}
-            {data.admin&&<div className="text-center"><button className={primary} onClick={()=>go('jarvis')}><Sparkles size={16}/>Încearcă simulatorul Jarvis <ArrowRight size={15}/></button></div>}
+        <div className="wp-filters">
+          <div className="wp-toolbar">
+            {searchBar}
+            {sent&&<select aria-label="Etapa prospectării" className={style} value={section} onChange={e=>showSection(e.target.value)}>
+              <option value="">Toate etapele</option>{Object.entries(sections).map(([key,title])=><option key={key} value={key}>{title} · {contacted.filter(r=>matchesSection(r,key)).length}</option>)}</select>}
+            <select className={style} aria-label="Sortare" value={sort} onChange={e=>sortBy(e.target.value)}>
+              <option value="recent">Cele mai recente</option><option value="old">Cele mai vechi</option><option value="score">Scor descrescător</option><option value="matches">Cele mai multe potriviri</option>
+            </select>
           </div>
-        </section>}
+          {filters&&fields}
+          {!!(filterCount||search||section)&&<button className="wp-reset" onClick={clear}>{visible.length} rezultate · Elimină filtrele <X size={14}/></button>}
+        </div>
+        <div className={'wp-properties '+(gridView?'':'wp-list')}>
+          {visible.map(r=><PropertyCard key={r.id} r={r} show={()=>pick(r.id)} agent={data.agents.find(a=>a.id===r.uid)?.name||'Neatribuit'}/>)}
+        </div>
+        {!visible.length&&<div className="wp-empty">
+          <span className="wp-stack"><FolderOpen size={37} strokeWidth={1.6}/><span><Search size={18}/></span></span>
+          <h3>{filterCount||search||section?'Nicio potrivire':sent?'Nicio proprietate prospectată încă':'Nu ai proprietăți adăugate încă'}</h3>
+          <p>{filterCount||search||section?'Modifică filtrele pentru a vedea mai multe proprietăți.':sent?'Proprietățile apar aici după ce invitația a fost acceptată de WhatsApp.':'Agentul 1 va adăuga aici anunțurile care corespund criteriilor tale.'}</p>
+          {filterCount||search||section?<button className="wa-btn" onClick={clear}>Resetează filtrele</button>:sent?<button className="wa-btn" onClick={()=>go('added')}>Vezi proprietățile adăugate <ArrowRight size={16}/></button>:data.admin?<button className="wa-btn" onClick={()=>go('selection')}><SlidersHorizontal size={16}/>Configurează selecția</button>:<Link href="/owner-listings" className="wa-btn">Vezi anunțurile <ArrowRight size={16}/></Link>}
+        </div>}
+        <div className="wp-pager"><span>Pagina {pages.length} · {visible.length} din {data.items.length} {data.items.length===1?'proprietate':'proprietăți'}</span>
+         <button aria-label="Pagina anterioară" disabled={pages.length===1} onClick={()=>move(pages.slice(0,-1))}><ArrowLeft size={16}/></button>
+         <button aria-label="Pagina următoare" disabled={!data.cursor} onClick={()=>move([...pages,data.cursor!])}><ArrowRight size={16}/></button></div>
+      </main>
+      <aside className="wa-aside">
+        <section className="wa-panel wa-start">
+          <span className="wa-eyebrow">LA ÎNDEMÂNĂ</span><h2>{sent?'Rezultatele prospectării':'Pașii prospectării'}</h2>
+          {sent?([['accepted','Colaborări obținute',Handshake],['documents','Documente în așteptare',FileText],['ready','Pregătite',BadgeCheck],['attention','Necesită intervenție',Activity]] as const).map(([key,title,Icon])=>
+            <button key={key} onClick={()=>{clear();showSection(key);}}><span className="wa-icon"><Icon size={18}/></span><div><strong>{title}</strong><small>{contacted.filter(r=>matchesSection(r,key)).length} pe această pagină</small></div><ArrowUpRight size={17}/></button>):
+            steps.filter(([key])=>data.manager||key==='draft').map(([key,title,done,Icon])=>
+            <button key={key} onClick={()=>go(key)}><span className="wa-icon"><Icon size={18}/></span><div><strong>{title}</strong><small>{done?'Finalizat':'De configurat'}</small></div>{done?<CheckCircle2 size={17}/>:<ArrowUpRight size={17}/>}</button>)}
+        </section>
+        <section className="wa-panel wp-budget"><div><Wallet size={19}/> Buget WhatsApp</div><strong>{data.account.used.toFixed(2)} € <small>/ {data.account.monthly} €</small></strong><progress aria-label="Buget utilizat" max={data.account.monthly||1} value={data.account.used}/><button onClick={()=>limitsOpen(!limits)}>Limite și activitate <ArrowUpRight size={15}/></button></section>
+      </aside>
     </div>}
-  </main>;
+    {current&&<PropertySheet key={current.id} data={data} r={current} run={run} close={()=>pick('')}/>}
+  </div>;
 }

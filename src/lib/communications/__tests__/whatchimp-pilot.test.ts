@@ -12,7 +12,8 @@ import {queueMessage,drainOutbound} from '../outbound';
 import {runAgency} from '../prospecting/worker';
 import {checkDestination} from '../prospecting/isolation';
 import {activeDraft} from '../prospecting/drafts';
-import {ingestMessage} from '../server';
+import {ingestMessage,listMessages} from '../server';
+import {ownerProperty} from '../owner-inbox';
 import {reviewReply} from '../prospecting/jarvis';
 import {report} from '../prospecting/report';
 
@@ -126,10 +127,16 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('isolated WhatChimp pilot'
     expect((await db.collection('ownerListings').doc(item.id).get()).exists).toBe(false);
     const chat=agency.collection('conversations').doc(row.conversationId);
     const c=(await chat.get()).data()! as any;
+    const inbox=await listMessages(db,auth,chat.id);
+    expect(inbox.ownerProperty).toMatchObject({id:item.id,title:expect.stringContaining('TEST')});
+    expect(inbox.ownerProperty).not.toHaveProperty('phone');
+    expect(await ownerProperty(db,{...auth,agencyId:randomUUID()},c)).toBeNull();
+    expect(await ownerProperty(db,auth,{...c,id:randomUUID()})).toBeNull();
     await expect(checkDestination(db,{...c,externalParticipantId:other},uid)).rejects.toThrow('blocată');
     await expect(checkDestination(db,c,uid,undefined,'old-session')).rejects.toThrow('blocată');
     await expect(checkDestination(db,c,'other')).rejects.toThrow('blocată');
     await permission.delete();
+    expect((await listMessages(db,auth,chat.id)).deliveryLocked).toBe(true);
     await expect(checkDestination(db,c,uid,undefined,gate.id)).rejects.toThrow('blocată');
     await permission.set({mode:'test',connectionId:id,testId:gate.id});
     await drainOutbound(db);await drainOutbound(db);

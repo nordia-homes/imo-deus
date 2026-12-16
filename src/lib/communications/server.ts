@@ -1,3 +1,4 @@
+import {inboxContext} from './owner-inbox';
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
@@ -52,8 +53,8 @@ export async function listMessages(db: Firestore, actor: Actor, id: string, curs
   let query = ref.collection('messages').orderBy('createdAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
   if (cursor) { const prev = await ref.collection('messages').doc(cursor).get(); if (prev.exists) query = query.startAfter(prev); }
   else if (target) { const anchor = await ref.collection('messages').doc(target).get(); if (anchor.exists) query = query.startAt(anchor); }
-  const rows = await query.limit(50).get();
-  return { conversation, messages: rows.docs.map(d => ({ ...d.data(), id: d.id })), cursor: rows.size === 50 ? rows.docs.at(-1)!.id : null };
+  const [rows,context] = await Promise.all([query.limit(50).get(),inboxContext(db,actor,conversation)]);
+  return { ...context,conversation, messages: rows.docs.map(d => ({ ...d.data(), id: d.id })), cursor: rows.size === 50 ? rows.docs.at(-1)!.id : null };
 }
 const patchSchema = z.object({ status: z.enum(['new', 'open', 'waiting', 'snoozed', 'resolved', 'spam']).optional(), assigneeId: z.string().nullable().optional(), read: z.boolean().optional(), propertyId: z.string().optional(), version: z.number().int() });
 export async function updateConversation(db: Firestore, actor: Actor, id: string, body: unknown) {
