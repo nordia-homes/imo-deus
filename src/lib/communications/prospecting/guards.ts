@@ -5,7 +5,7 @@ export function plainText(text:string) {
 
 export function wantsStop(text:string) {
   const value=plainText(text);
-  return /\bnu (?:ma |ne |imi |mi )?(?:contactati|scrieti|deranjati|mai (?:vreau|doresc) sa (?:primesc mesaje|fiu contactat[a]?)|vreau sa fiu contactat[a]?|trimiteti mesaje)\b/.test(value) ||
+  return /(?:^|[,.!;?]\s*|\s)stop(?:[.!,? ]|$)|\b(?:nu mai trimiteti (?:oferte|mesaje)|nu ma mai cautati|dezabonare)\b/.test(value) || /\bnu (?:ma |ne |imi |mi )?(?:contactati|scrieti|deranjati|mai (?:vreau|doresc) sa (?:primesc mesaje|fiu contactat[a]?)|vreau sa fiu contactat[a]?|trimiteti mesaje)\b/.test(value) ||
     /^(stop|dezabonare|dezaboneaza)(?:$|[.!?,\s])/.test(value) ||
     /\b(?:nu (?:ma |imi |mi |ne )?mai (?:contactati|scrieti|sunati|trimiteti|deranjati|doresc mesaje|vreau mesaje)|nu (?:ma |imi |ne )?(?:contactati|scrieti|sunati) (?:din nou|niciodata)|nu vreau sa mai (?:fiu contactat[a]?|primesc mesaje)|sterge(?:ti)?(?: mi)? (?:numarul|datele|telefonul)|eliminati (?:numarul|datele)|dezabonati ma|stop mesaje|retrag (?:acordul|consimtamantul)|opriti (?:mesajele|contactarea)|scoateti ma (?:din|de pe) (?:baza|lista))\b/.test(value);
 }

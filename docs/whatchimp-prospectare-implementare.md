@@ -2,6 +2,16 @@
 
 Configurarea Nordia Homes · 16 decembrie 2026
 
+## Verificarea contului și a conversației · 16 decembrie 2026
+
+În **Setări → Cont și șabloane**, ImoDeus verifică la deschidere cheia păstrată pe server, expeditorul și webhookul. Data salvării și data verificării sunt distincte. Pentru același număr alege **Schimbă cheia API → Verifică și salvează cheia**. Revino pe pagină și verifică numărul, ora salvării și rezultatul verificării înainte de a revoca vechea cheie. Identificarea numerelor nu salvează o conexiune. Cheia nu se afișează la revenire.
+
+**Ce a identificat auditul.** În fluxul anterior se puteau solicita documentele la primul acord. Un „Nu” putea fi interpretat greșit în lipsa întrebării la care răspundea proprietarul. Acum invitația, adresa, acceptarea condițiilor și releveul sunt etape separate. Vezi tabelul din secțiunea 4.
+
+**Verificări fără expediere.** În **Setări → Jarvis · Conversații**, alege etapa și simulează mesajul proprietarului. [Testele de dialog](../src/lib/communications/__tests__/owner-dialog.test.ts) parcurg 250 de exemple în patru etape. Verifică limitele regulilor, inclusiv solicitări premature, decizii, retrageri și lungimea mesajelor. Un caz lăsat modelului nu primește automat calificativ pentru calitatea răspunsului. Testele de integrare folosesc conturi fictive, furnizor simulat și emulatorul Firestore. Pilotul pe un număr controlat rămâne necesar pentru a verifica livrarea, răspunsurile efective ale modelului și recepția webhookului.
+
+**Limite.** Recunoașterea localității, străzii, numărului și apartamentului este textuală. Nu validează geografic adresa. În caz de conflict, corecție incertă, negociere de comision sau cerere de operator, agentul preia discuția. Jarvis răspunde în numele echipei și explică rolul său digital când este întrebat direct. Nu promite cumpărători și nu rezervă întâlniri.
+
 ## Configurare pentru agent
 
 În **Proprietari → Prospectare WhatsApp → Setări**, verifică numele agenției, moneda EUR, comisionul de 2%, plafonul lunar de cel mult 150 € și opțiunile de încărcare privată și OCR. Apasă **Salvează contul și plafonul**. Plafonul se aplică mesajelor WhatChimp din ImoDeus, inclusiv testelor, răspunsurilor și reîncercărilor. Rezervările și consumul sunt comune tuturor agenților. Luna se schimbă la miezul nopții în București. Costul este calculat la tarifele de listă, iar abonamentele, TVA, alte aplicații și infrastructura sunt separate. Alte monede rămân blocate pentru acest plafon în euro.
@@ -12,7 +22,7 @@ Configurarea Nordia Homes · 16 decembrie 2026
 4. Apasă **Sincronizează** pentru a verifica aprobarea. Alege invitația aprobată și salvează contul. Pentru modificări, oprește testul și automatizările, alege **Editează** și retrimite la aprobare. Pe durata verificării, șablonul nu este disponibil pentru expediere. Pentru un nume nou, folosește **Duplică**. Ștergerea schiței nu afectează șablonul din WhatChimp.
 5. În **Instrucțiuni Jarvis** încarcă un PDF fără date personale pentru utilizarea ulterioară cu proprietarii. Pentru test, aplicația folosește automat [draftul fictiv](../public/whatchimp-test-draft.pdf).
 6. În **Test izolat**, alege un mobil propriu fără istoric, verifică numărul și textul, apasă **Verifică fără expediere** și apoi **Pregătește testul în pauză**. Conectarea, salvarea și pregătirea nu autorizează expedierea. Permisul serverului se acordă separat, doar pentru sesiunea respectivă, după confirmarea expresă. Activarea pentru proprietari reali este o operațiune administrativă distinctă.
-7. După autorizarea testului, verifică ambele sensuri în diagnostic. Răspunde printr-o întrebare despre comision, acceptă explicit colaborarea și încarcă [RLV-ul fictiv](../public/whatchimp-test-rlv.pdf) prin linkul securizat. Planurile incerte merg la agent. Folosește numai fișiere fictive în test. La final oprește și închide testul.
+7. După autorizarea testului, verifică ambele sensuri în diagnostic. Răspunde printr-o întrebare despre comision, acceptă explicit colaborarea, furnizează o adresă fictivă completă, citește draftul, acceptă condițiile și abia apoi încarcă [RLV-ul fictiv](../public/whatchimp-test-rlv.pdf) prin linkul securizat. Planurile incerte merg la agent. Folosește numai fișiere fictive în test. La final oprește și închide testul.
 
 ## Referință tehnică și istoric
 
@@ -36,7 +46,7 @@ Testul folosește WhatsApp real și poate genera costuri. Pregătirea salvează 
 
 4. În **Test izolat WhatChimp**, selectează expeditorul, șablonul și un mobil românesc controlat, diferit de expeditor și fără istoric sau acord anterior în ImoDeus. Pentru a testa întreaga conversație fără aprobări alege **Automat**. Implicit, modul asistat cere aprobarea răspunsurilor. Agentul 1 și revenirile sunt oprite. Invitația se trimite în ambele moduri după pornire.
 5. Apasă **Verifică fără expediere**. Rezolvă blocajele. Verificarea confirmă disponibilitatea configurației și citește șablonul fără să trimită mesaje. Recepția și livrarea se confirmă după prima probă. Verifică previzualizarea, repetă numărul și confirmă acordul pentru test și configurarea webhookurilor. Apasă **Pregătește testul în pauză**, apoi **Pornește testul** doar când poți răspunde pe telefon.
-6. Așteaptă invitația înainte de primul răspuns. Întreabă „Ce comision aveți?”, apoi răspunde „Da, sunt de acord să colaborăm”. Verifică procentul de 2%, condițiile, [PDF-ul demonstrativ](../public/whatchimp-test-draft.pdf) și cererea de RLV. Testul nu folosește contractul real. Pentru testarea încărcării private și a citirii automate activează opțiunea RLV înaintea pregătirii și folosește [releveul fictiv](../public/whatchimp-test-rlv.pdf). Sunt necesare ClamAV local, stocarea privată și permisiunile de semnare. Fără acestea, testează conversația și solicitarea documentului, cu verificare manuală a fișierului primit în WhatChimp.
+6. Așteaptă invitația înainte de primul răspuns. Întreabă „Ce comision aveți?”, apoi răspunde „Da, sunt de acord să colaborăm”. Răspunde cu o adresă fictivă completă, de exemplu „Iași, Strada Exemplului nr. 7, ap. 3”. Verifică procentul de 2%, condițiile și [PDF-ul demonstrativ](../public/whatchimp-test-draft.pdf). Abia după „Accept condițiile” trebuie să apară cererea de RLV. Testul nu folosește contractul real. Pentru testarea încărcării private și a citirii automate activează opțiunea RLV înaintea pregătirii și folosește [releveul fictiv](../public/whatchimp-test-rlv.pdf). Sunt necesare ClamAV local, stocarea privată și permisiunile de semnare. Fără acestea, testează conversația și solicitarea documentului, cu verificare manuală a fișierului primit în WhatChimp.
 7. Verifică mesajele în Inbox, stările de livrare și costurile. Pentru refuz sau STOP folosește un alt număr controlat într-o sesiune nouă. Nu șterge istoricul pentru a repeta testul. Oprește automatizările, apoi selectează **Setări → Închide testul și blochează trimiterile**. Mesajele deja acceptate de furnizor nu pot fi retrase. Conversația rămâne în istoric. Acordul temporar expiră, iar sesiunile închise nu autorizează alte expedieri.
 8. Testul nu introduce anunțuri în catalog, favorite reale sau în raportul comercial. Trimiterile de probă consumă buget real. Activarea pentru proprietari reali se face separat, cu confirmarea `PRODUCȚIE`. Aceasta permite trimiterea din Inbox. Selecția, trimiterea automată și Jarvis rămân oprite până la configurarea lor.
 
@@ -165,24 +175,32 @@ Acordul de contact înregistrat de Agentul 1 permite inițierea discuției confo
 
 | Răspuns sau situație | Acțiune |
 |---|---|
-| „Da” la întrebarea unică de colaborare sau „Accept colaborarea” | Salvează „Colaborează” în CRM, păstrează proba și notifică agentul. În mod automat pregătește draftul, condițiile și cererea de RLV. |
+| „Da” la întrebarea unică de colaborare sau „Accept colaborarea” | Salvează „Colaborează” în CRM, păstrează proba și notifică agentul. Cere adresa completă. |
+| Adresă parțială | Reține fragmentele și cere detaliile lipsă. Refuzul adresei nu anulează colaborarea. |
+| Adresă completă | Trimite proiectul, explică semnarea și comisionul, apoi cere acceptarea condițiilor. |
+| „Da” la întrebarea despre condiții | Verifică adresa, proiectul și procentul comunicat. Cere RLV numai dacă mai este necesar. |
+| „Nu” la condiții | Cere lămuriri și transferă discuția agentului. |
 | „Da” la întrebarea despre disponibilitate, „Poate”, răspuns condiționat | Păstrează decizia în așteptare și cere clarificarea acordului. |
 | „Nu doresc colaborare exclusivă” | Explică lipsa exclusivității și condițiile de plată. Întreabă dacă proprietarul dorește să colaboreze. |
-| „Nu colaborez”, „Nu” la invitație | Marchează „Nu colaborează” și închide prospectarea. |
-| „Nu mai doresc mesaje” | Înregistrează retragerea și blochează contactarea. |
+| „Nu colaborez”, „Nu” la invitație | Marchează „Nu colaborează”, mulțumește o singură dată când expedierea este permisă și închide prospectarea. |
+| „Nu mai doresc mesaje” | Înregistrează retragerea și blochează contactarea fără mesaj de încheiere. |
 | „Cât este comisionul?” | Jarvis comunică valoarea aprobată a agenției la cerere și împreună cu draftul. Pentru acest pilot selectăm „Aplică 2% pentru această agenție” în Jarvis Academy și salvăm. Întrebările despre TVA nespecificat sau reduceri ajung la agent. Dacă valoarea lipsește, agentul confirmă comisionul. |
 | „Putem joi la 16?” | Explică semnarea la prima vizionare cu un client. Nu rezervă și nu propune intervale. |
 | „Nu am releveu” | Marchează „Indisponibil”. Colaborarea rămâne acceptată. |
 | Document sau fotografie după cererea de RLV | Verifică fișierul când este disponibil în siguranță, cere partea lipsă și semnalează cazurile incerte. Păstrează un RLV complet verificat anterior. |
 | Solicitare de operator, negociere neautorizată sau trimitere incertă | Oprește expedierea automată și transferă conversația agentului. |
 
-**Mesajul după acceptare** include, în această ordine, linkul temporar către draftul PDF, condițiile de colaborare, explicația semnării și solicitarea releveului. Agentul încarcă modelul în „Instrucțiuni Jarvis”. Draftul personal are prioritate față de modelul agenției. Linkul este valabil șase zile și se generează la expediere. Dacă se schimbă versiunea PDF-ului, expedierea veche este blocată.
+**Mesajul după primirea adresei complete** include linkul temporar către draftul PDF, explicația semnării, condițiile de colaborare și întrebarea de confirmare. Agentul încarcă modelul în „Instrucțiuni Jarvis”. Draftul personal are prioritate față de modelul agenției. Linkul este valabil șase zile și se generează la expediere. Dacă se schimbă versiunea PDF-ului, expedierea veche este blocată.
 
 > Nu solicităm exclusivitate. Comisionul se achită numai la vânzarea finală și numai dacă proprietatea se vinde unui client pe care vi l-am prezentat noi, pe care l-am trecut în anexa contractului și cu care am fost la vizionarea proprietății.
 >
 > Semnăm contractul la prima vizionare cu un client prezentat de noi. Nu este nevoie de o întâlnire separată.
 >
-> Ne puteți trimite aici releveul proprietății (RLV), complet dacă se poate? Dacă aveți doar o parte, ne ajută și aceea.
+> Sunteți de acord să lucrăm în aceste condiții?
+
+După acordul explicit, dacă documentul încă lipsește, urmează o cerere separată.
+
+> Vă mulțumesc pentru încredere! Ne puteți trimite, vă rog, releveul proprietății (RLV), de preferat complet? Dacă aveți doar o parte, ne ajută și aceea.
 
 **Memorie și siguranță.** Păstrăm decizia, citatul, identificatorul mesajului și data independent de ultimul răspuns, starea expedierii și starea RLV. Jarvis grupează răspunsurile apropiate. Înainte de expediere reverifică responsabilul, versiunea conversației, preluarea umană și configurația. O confirmare referitoare la altă vizionare nu trebuie să fie asociată automat colaborării. O livrare incertă se verifică în contul furnizorului înainte de orice nouă expediere.
 
@@ -211,7 +229,7 @@ Raportăm proprietăți selectate, proprietari unici contactați, livrări, citi
 | 7 | Contextul răspunsurilor și gestionarea refuzurilor | Un „Da” ambiguu nu confirmă o vizionare sau o colaborare. Testăm refuz categoric, amânare, cerere de ștergere, retragere formulată liber și răspuns la o ofertă. |
 | 8 | Jarvis asistat și transfer uman | Patru mesaje succesive produc o singură propunere. Agentul o poate aproba ori corecta. Intervenția umană în Inbox sau Live Chat anulează răspunsul automat în curs. |
 | 9 | Jarvis Academy, memorie, supervisor și simulator | Verificăm trasabilitatea fiecărui răspuns la politica aprobată, izolarea căutării și exportului de exemple, corectarea memoriei și absența efectelor externe în simulator. |
-| 10 | Decizia de colaborare, draftul și RLV-ul | O acceptare relivrată trimite draftul o singură dată. Cererea de RLV și răspunsurile ulterioare păstrează decizia. Nu se creează programări. |
+| 10 | Decizia de colaborare, draftul și RLV-ul | Un acord retrimis nu dublează draftul. Cerem adresa înaintea proiectului și confirmarea condițiilor înainte de RLV. Cererea de RLV și răspunsurile ulterioare păstrează decizia. Nu se creează programări. |
 | 11 | Rapoarte și rentabilitate | Verificăm cifrele pe o cohortă cu anunțuri duplicate, mai multe mesaje per proprietar, un contract semnat și o perioadă fără contracte. |
 | 12 | Pilot controlat și activare progresivă | Trecem de la simulare și mod asistat la mod semiautonom pe intenții validate, apoi la autonomie pe agențiile activate. Demonstrăm oprirea, reluarea și revenirea la furnizorul anterior fără expedieri duplicate. |
 

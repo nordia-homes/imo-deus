@@ -94,7 +94,7 @@ async function monitor(db:Firestore,actor:Actor,item:DocumentSnapshot,s:Settings
   // Receipt API outages never block an already ingested answer. History failures fence dispatch separately.
   await reviewReply(db,actor,item.ref,{...fresh,...updates},s,revision);
   const latest=(await item.ref.get()).data()!;
-  if(latest.pendingDocument && latest.decision==='collaborates' && latest.contractSentAt && !latest.human && !latest.closed)
+  if(latest.pendingDocument && latest.decision==='collaborates' && latest.termsAcceptedAt && latest.contractSentAt && !latest.human && !latest.closed)
     await processPlan(db,actor,item.ref,latest,s.vision);
   await scheduleNext(db,actor,item.ref,s,revision);
   if(fresh.failures)await item.ref.update({failures:0});

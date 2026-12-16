@@ -48,7 +48,7 @@ export const settingsSchema = z.object({
   vision:z.boolean().default(false),
   historyZone:z.enum(['Europe/Bucharest','UTC']).default('Europe/Bucharest'),
   delay: z.number().int().min(15).max(30).default(20),
-  personality: z.string().max(1500).default('Asistent virtual imobiliar. Răspunde concis și politicos în română.'),
+  personality: z.string().max(1500).default('Scrie firesc, cald și concis în română, din partea echipei. Răspunde întâi la întrebarea proprietarului.'),
   approvedFee: z.string().trim().max(40).default('').refine(value=>{
     if(!value) return true;
     const match=/^(\d{1,7}(?:[.,]\d{1,2})?)\s*(%|EUR|RON)(?: (?:\+ TVA|TVA inclus))?$/.exec(value);

@@ -22,7 +22,7 @@ import { deliveryAllowed, favoriteRef } from '@/lib/communications/prospecting/i
 import {accountOverview,saveAccount} from '@/lib/communications/prospecting/account';
 import {discoverBots} from '@/lib/communications/prospecting/discovery';
 import {testTemplateName} from '@/lib/communications/prospecting/collaboration';
-import {provisionHook,submitTemplate,templateDraft} from '@/lib/communications/prospecting/platform-management';
+import {checkSavedAccount,provisionHook,submitTemplate,templateDraft} from '@/lib/communications/prospecting/platform-management';
 import { connectWhatChimp } from '@/lib/communications/prospecting/whatchimp';
 
 export const runtime = 'nodejs';
@@ -116,6 +116,7 @@ async function handle(request: Request) {
   if (action==='report') return report(db,agencyId,body);
   if(['listTemplates','saveTemplateDraft','deleteTemplateDraft'].includes(action))return templateDraft(db,ctx,body);
   if(action==='submitTemplate')return submitTemplate(db,ctx,body);
+  if(action==='checkSavedAccount')return checkSavedAccount(db,ctx,String(body.connectionId));
   if(action==='provisionHook')return provisionHook(db,ctx,String(body.connectionId));
   if(action==='connect'){
     const result=await connectWhatChimp(db,ctx,body);
@@ -128,8 +129,12 @@ async function handle(request: Request) {
     const text=z.string().trim().min(1).max(2000).parse(body.text);
     const previous=z.string().max(2000).default('').parse(body.previous);
     const settings=settingsSchema.parse(body.settings);
-    const {action:sample,summary}=await resolveOwner(ctx,settings,text,{previous,decision:body.accepted?'collaborates':'pending',
-      sent:Boolean(body.accepted),attachment:Boolean(body.attachment)},['Agenție: '+previous,'Proprietar: '+text],
+    const stage=z.enum(['invite','address','conditions','plan']).default('invite').parse(body.stage);
+    const contract=stage==='conditions'||stage==='plan';
+    const {action:sample,summary}=await resolveOwner(ctx,settings,text,{previous,decision:stage==='invite'?'pending':'collaborates',
+      sent:contract,termsAccepted:stage==='plan',feeAtProposal:settings.approvedFee,
+      address:contract?{city:'brașov',street:'strada exemplu',number:'1',unit:'2'}:undefined,
+      propertyTitle:String(body.property||''),apartment:/apartament|garsonier|studio/i.test(String(body.property)),attachment:Boolean(body.attachment)},['Agenție: '+previous,'Proprietar: '+text],
       'Simulare · '+z.string().max(200).default('').parse(body.property));
     return {...sample,summary,reply:sample.reply.replace(contractMarker,'[link PDF de test]').replace(uploadMarker,'[încărcare de test]'),approved:!sample.transfer && Boolean(sample.reply)};
   }
@@ -200,7 +205,7 @@ async function handle(request: Request) {
     const update = {updatedAt:nowIso(),updatedBy:uid,nextCheck:Date.now()};
     if(action==='rlv') {
       const rlv=z.enum(['complete','partial','unavailable','requested']).parse(body.rlv);
-      if(!row.get('contractSentAt') || row.get('decision')!=='collaborates') throw new CommunicationError('Draftul nu a fost trimis.');
+      if(!row.get('addressComplete')||!row.get('termsAcceptedAt')||!row.get('contractSentAt') || row.get('decision')!=='collaborates') throw new CommunicationError('Adresa și acordul pentru condiții trebuie confirmate.');
       const reference=z.string().trim().max(200).default('').parse(body.reference);
       if((rlv==='complete'||rlv==='partial') && !row.get('planIds')?.length && reference.length<5)
         throw new CommunicationError('Adaugă referința fișierului verificat în afara ImoDeus.');

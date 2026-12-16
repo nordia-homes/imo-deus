@@ -41,7 +41,7 @@ export async function candidates(db: Firestore, agencyId: string, s: Settings, n
       raritate:portfolio.docs.filter(d=>d.get('propertyType')===property.propertyType).length < 3 ? 10:0,
       complet:row.imageUrl && row.description && price ? 5:0,
     };
-    return {id:doc.id,transactionType:row.transactionType || 'unknown',title:row.title || '',source:row.source,location:row.location || '',image:row.imageUrl || row.image || '',
+    return {id:doc.id,propertyType:row.propertyType||'',transactionType:row.transactionType || 'unknown',title:row.title || '',source:row.source,location:row.location || '',image:row.imageUrl || row.image || '',
       link:row.link || '',price:row.price || '',postedAt:row.postedAt,matches,reasons,
       score:Object.values(reasons).reduce((a,b)=>a+b,0)};
   }).sort((a,b)=> b.score-a.score || b.postedAt-a.postedAt || a.id.localeCompare(b.id));

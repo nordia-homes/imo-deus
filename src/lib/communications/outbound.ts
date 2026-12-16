@@ -115,7 +115,7 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
   const mediaBody = attachment ? { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: attachment.type, [attachment.type]: { link: attachment.url, ...(input.text ? { caption: input.text } : {}), ...(attachment.type === 'document' ? { filename: attachment.name } : {}) } } : null;
   return { wc:connection.provider==='whatchimp', amount: rate.amountMicros as number, currency: rate.currency as string, category, renderedText, rateId: rate.id as string, body: mediaBody || body };
 }
-export type Workflow = { follow?:FollowKind; notice?:string; documentVersion?:number; renew?:boolean; contractId?:string; listingId: string; revision: string; replyId?: string; version?: number; approved?: boolean };
+export type Workflow = { goodbye?:boolean;requestPlan?:boolean;follow?:FollowKind; notice?:string; documentVersion?:number; renew?:boolean; contractId?:string; listingId: string; revision: string; replyId?: string; version?: number; approved?: boolean };
 export async function queueMessage(db: Firestore, actor: Actor, id: string, body: unknown, preview = false, workflow?: Workflow) {
   const input = inputSchema.parse(body);
   if (input.preventPropertyResend && !input.matchingSelection) throw new CommunicationError('Selecția proprietății este necesară.', 400);
@@ -458,13 +458,17 @@ export async function drainOutbound(db: Firestore) {
                 ...(same?{promisedFor:null}:{}),...(wf.follow==='reopen'?{reopenedFor:wf.replyId}:{})}:
                 {lastResponseAt:sentAt,...(prospect.get('documentNotice')===wf.notice?{documentNotice:null}:{})})});
           }else if(wf.replyId)tx.update(itemRef,{lastResponseAt:sentAt,awaitingWindow:false});
+          if(wf.goodbye)tx.update(itemRef,{closed:true,farewellPending:false,replyState:confirmedStatus});
+          if(wf.requestPlan){
+            tx.update(itemRef,{planRequestPending:false,planRequestedAt:sentAt,...(!prospect.get('rlv')?{rlv:'requested',rlvAt:sentAt}:{})});
+            if(!prospect.get('rlv'))tx.set(favoriteRef(db,job.agencyId,wf.listingId),{whatsappRlv:'requested'},{merge:true});
+          }
           if(wf.contractId){
-            const request=!prospect.get('rlv') && !wf.renew;
             tx.update(itemRef,{contractPending:false,renewPending:false,contractStatus:confirmedStatus,
               contractSentAt:sentAt,contractDraftId:wf.contractId,...(wf.renew?{renewedAt:sentAt}:{}),
-              ...(request?{rlv:'requested',rlvAt:sentAt}:{}),replyState:confirmedStatus});
+              replyState:confirmedStatus});
             tx.set(favoriteRef(db,job.agencyId,wf.listingId),
-              {whatsappDraftSentAt:sentAt,...(request?{whatsappRlv:'requested'}:{})},{merge:true});
+              {whatsappDraftSentAt:sentAt},{merge:true});
           }
         }
         tx.update(row.ref, { status: confirmedStatus, externalId, acceptedAt: sentAt, ...(confirmedStatus === 'failed' && existing.data()?.pendingError ? { error: existing.data()?.pendingError } : {}) });

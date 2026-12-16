@@ -6,7 +6,7 @@ import {agencyCollection,CommunicationError,nowIso} from '../server';
 import {seal,stableId,secretMatches} from '../crypto';
 import {connectionToken} from '../meta';
 import {activeMember} from './routing';
-import {channelId,normalizePlatformTemplate,platform,platformKey} from './platform';
+import {channels,channelId,normalizePlatformTemplate,platform,platformKey} from './platform';
 
 export function signedEvent(raw:string,headers:Headers,secret:string){
   const id=headers.get('webhook-id'),ts=headers.get('webhook-timestamp')||'';
@@ -26,6 +26,19 @@ async function managed(db:Firestore,actor:Actor,id:string){
   const {connection,token}=await connectionToken(db,actor,id,'templates');
   if(!channelId.test(connection.externalId)||!platformKey(token))throw new CommunicationError('Este necesar un canal din noua platformă WhatChimp.',409);
   return {ref,root,channel:connection.externalId,token};
+}
+export async function checkSavedAccount(db:Firestore,actor:Actor,id:string){
+  const {channel,token}=await managed(db,actor,id);
+  const match=(await channels(token)).find(c=>c.phoneId===channel);
+  if(!match)throw new CommunicationError('Cheia salvată nu mai are acces la acest număr. Actualizează cheia.',409);
+  const ref=db.collection('communicationSecrets').doc(id);
+  const record=await ref.get();
+  const endpoint=record.get('endpointId');
+  const ep=endpoint?await platform(token,'/webhook_endpoints/'+endpoint):null;
+  const url=(process.env.APP_BASE_URL||'').replace(/\/$/,'')+'/api/webhooks/whatchimp?connection='+id;
+  return {checkedAt:nowIso(),savedAt:record.get('verifiedAt')||null,phone:match.display,
+    hook:Boolean(ep&&ep.url===url&&ep.status==='on'&&ep.channels?.includes(channel)&&record.get('signingSecret')&&
+      ['message.incoming','message.outgoing','message.delivered','message.read','message.failed'].every(k=>ep.events?.includes(k)))};
 }
 export async function provisionHook(db:Firestore,actor:Actor,id:string){
   const {ref,root,channel,token}=await managed(db,actor,id);

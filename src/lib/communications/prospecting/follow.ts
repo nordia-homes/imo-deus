@@ -50,6 +50,7 @@ export function followPlan(row:DocumentData,s:Settings,expired=false) {
     ['failed','unknown'].includes(row.contractStatus) || ['complete','refused','unavailable','review'].includes(row.rlv) ||
     !['delivered','read'].includes(row.state) || (row.followCount||0)>=s.reminders) return null;
   const kind:FollowKind=expired?'reopen':row.decision==='collaborates'?'plan':'invite';
+  if(row.decision==='collaborates'&&(!row.termsAcceptedAt||!row.addressComplete||!row.planRequestedAt))return null;
   if(kind==='plan' && (!row.contractSentAt || !['delivered','read'].includes(row.contractStatus)))return null;
   if(expired && row.reopenedFor===row.replyId)return null;
   const origin=Math.max(Date.parse(row.acceptedAt)||0,Date.parse(row.contractSentAt)||0,
@@ -77,7 +78,7 @@ export function stage(r:DocumentData) {
   if(r.human || r.blocked || r.rlv==='review' || ['failed','unknown'].includes(r.contractStatus) ||
     ['failed','unknown'].includes(r.replyState) || ['failed','unknown'].includes(r.state))return 'attention';
   if(r.decision==='collaborates'){
-    if(r.rlv==='complete' && ['delivered','read'].includes(r.contractStatus))return 'ready';
+    if(r.addressComplete && r.termsAcceptedAt && r.rlv==='complete' && ['delivered','read'].includes(r.contractStatus))return 'ready';
     if(['refused','unavailable'].includes(r.rlv))return 'without';
     return 'documents';
   }

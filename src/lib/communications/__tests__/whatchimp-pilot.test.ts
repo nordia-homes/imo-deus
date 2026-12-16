@@ -144,9 +144,24 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('isolated WhatChimp pilot'
     const config=(await root.get()).data()!;
     await reviewReply(db,auth,item,(await item.get()).data()!,config.settings,config.revision);
     await drainOutbound(db);
-    expect(sent[1]?.get('message')).toContain('https://pilot.example/api/communications/whatchimp-demo/draft');
-    expect(sent[1]?.get('message')).toContain('2%');
-    expect(sent[1]?.get('message')).toContain('releveul');
+    expect(sent[1]?.get('message')).toContain('adresa completă');
+    const respond=async(text:string)=>{
+      const job=(await item.get()).get('replyJob');
+      const prior=await chat.collection('messages').get();
+      for(const d of prior.docs)await d.ref.update({createdAt:new Date(Date.parse(d.get('createdAt'))-240000).toISOString()});
+      await chat.collection('messages').doc(job).update({createdAt:sentAt});
+      await chat.update({lastInboundAt:new Date(Date.now()-180000).toISOString(),lastOutboundAt:sentAt,lastMessageAt:sentAt});
+      await ingestMessage(db,connection as any,{channel:'whatsapp',accountId:connection.externalId,externalId:randomUUID(),
+        direction:'received',participantId:phone,text,createdAt:new Date(Date.now()-60000).toISOString(),attachments:[]});
+      await reviewReply(db,auth,item,(await item.get()).data()!,config.settings,config.revision);
+      await drainOutbound(db);
+    };
+    await respond('București, Strada Exemplu 5, bl. A, sc. 1, ap. 2');
+    expect(sent[2]?.get('message')).toContain('https://pilot.example/api/communications/whatchimp-demo/draft');
+    expect(sent[2]?.get('message')).toContain('2%');
+    expect(sent[2]?.get('message')).not.toContain('releveul');
+    await respond('Da');
+    expect(sent[3]?.get('message')).toContain('releveul');
     expect((await root.get()).get('slots')).toBeUndefined();
     expect((await agency.collection('ownerListingFavorites').get()).empty).toBe(true);
     const today=new Date().toISOString().slice(0,10);
@@ -165,7 +180,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('isolated WhatChimp pilot'
     await post('allowLive',{version:close.version,confirmation:'PRODUCȚIE'});
     await job.update({resumeAt:0});await drainOutbound(db);
     expect((await job.get()).get('status')).toBe('failed');
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(4);
     expect((await agency.collection('communicationConsents').doc(stableId(id,phone,'marketing')).get()).get('status')).toBe('expired');
   },60000);
 });

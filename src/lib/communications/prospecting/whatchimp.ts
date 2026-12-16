@@ -102,6 +102,8 @@ export async function connectWhatChimp(db: Firestore, actor: Actor, input: unkno
       config.get('settings.agentId')&&config.get('settings.agentId')!==actor.uid || previous.exists && previous.get('configuredBy')!==actor.uid ||
       config.get('whatChimp.mode')==='live' || config.get('whatChimp.connectionId') && config.get('whatChimp.connectionId')!==id))
       throw new CommunicationError('Conexiunea agenției nu poate fi înlocuită de alt agent.',403);
+    if(modern&&config.get('whatChimp.connectionId')&&config.get('whatChimp.connectionId')!==id&&
+      (input as {replaceKey?:boolean}).replaceKey)throw new CommunicationError('Cheia aparține altui canal. Selectează același număr.',409);
     if (existing.exists && existing.get('agencyId') !== actor.agencyId) throw new CommunicationError('Numărul este deja asociat.',409);
     if (previous.get('status') === 'connected' && previous.get('provider') !== 'whatchimp')
       throw new CommunicationError('Reconciliază mesajele și deconectează mai întâi furnizorul curent.',409);

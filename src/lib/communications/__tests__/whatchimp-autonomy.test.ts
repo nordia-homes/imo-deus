@@ -53,7 +53,7 @@ async function setup(message:string,after=false,files:any[]=[],age=2,db:Firestor
     favorite.set({collaborationStatus:after?'collaborates':null,ownerPhone:'0723456789',isFavoriteActive:true,reservedByAgentId:uid}),
     chat.set({id,agencyId,channel:'whatsapp',connectionId,externalParticipantId:number,ownerListingId:listingId,name:'Owner',createdAt:out,lastMessageAt:out,latestMessage:'invitation',lastOutboundAt:out,assigneeId:uid,collaboratorIds:[],contactId:null,propertyIds:[],readBy:{},status:'waiting',version:1,prospectItemId:listingId}),
     chat.collection('messages').doc('out').set({direction:'sent',text:after?proposal:invitation,status:'accepted',externalId:'out',createdAt:out}),
-    item.set({uid,jobId,consent:true,phone:'0723456789',title:'Apartament',conversationId:id,acceptedAt:out,externalId:'out',nextCheck:0,nextSync:Date.now()+1000000,...(after?{decision:'collaborates',contractSentAt:out,contractStatus:'delivered',rlv:'requested'}:{})}),
+    item.set({uid,jobId,consent:true,phone:'0723456789',title:'Apartament',conversationId:id,acceptedAt:out,externalId:'out',nextCheck:0,nextSync:Date.now()+1000000,...(after?{decision:'collaborates',addressComplete:true,termsAcceptedAt:out,proposalFee:'',planRequestedAt:out,contractSentAt:out,contractStatus:'delivered',rlv:'requested'}:{})}),
     db.collection('communicationOutboundJobs').doc(jobId).set({uid,agencyId,conversationId:id,connectionId,acceptedAt:out,externalId:'out',status:'delivered'})
   ]);
   if(message || files.length) await ingestMessage(db,connection,{channel:'whatsapp',participantId:number,accountId:'123',externalId:randomUUID(),text:message,createdAt:now(age),direction:'received',attachments:files});
@@ -74,9 +74,29 @@ it('changing the personal limit preserves the personal PDF',async()=>{
  expect(result.status).toBe(200);
  expect((await activeDraft(db,ctx))?.id).toBe('personal');
 });
+it('sends one final courtesy for a refusal, keeps a stop silent and never reopens a refused number',async()=>{
+  const isolated=new Firestore({projectId:'demo-imo-refusal'});
+  try{
+    const sender=await setup('Nu, mulțumesc!',false,[],2,isolated);
+    const sent:string[]=[];
+    const mock=()=>vi.stubGlobal('fetch',vi.fn(async(url:string,opts:RequestInit)=>{
+      if(!url.endsWith('/whatsapp/send'))throw Error('unexpected network');
+      sent.push(String((opts.body as URLSearchParams).get('message')));
+      return Response.json({status:1,wa_message_id:randomUUID()});
+    }));
+    mock();await sender.process();await drainOutbound(isolated);await sender.process();await drainOutbound(isolated);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('Vă mulțumesc');expect(sent[0]).not.toContain('?');
+    expect(await sender.get()).toMatchObject({closed:true,decision:'does_not_collaborate'});
+    expect((await sender.favorite.get()).get('collaborationStatus')).toBe('does_not_collaborate');
+    const optout=await setup('Nu colaborez. STOP',false,[],2,isolated);
+    mock();await optout.process();await drainOutbound(isolated);
+    expect(sent).toHaveLength(1);expect(await optout.get()).toMatchObject({closed:true,intent:'retragere'});
+  }finally{await isolated.terminate();}
+});
 it('acceptance with a file records review',async()=>{
  const a=conversationStep('Da',{previous:invitation,attachment:true});
- expect(a?.contract).toBe(true);
+ expect(a?.contract).toBeUndefined();
  expect(a?.rlv).toBe('review');
 });
 it('additional images preserve verified plans',()=>{
@@ -87,7 +107,7 @@ it('additional images preserve verified plans',()=>{
 it('avoid repeated questions and answer fee with acceptance',()=>{
  const first=conversationStep('Poate',{previous:invitation})!;
  expect(conversationStep('Poate',{previous:first.reply})?.reply).not.toEqual(first.reply);
- expect(conversationStep('Da, colaborez. Cât este comisionul?',{previous:invitation,approvedFee:'1%'})?.contract).toBe(true);
+ expect(conversationStep('Da, colaborez. Cât este comisionul?',{previous:invitation,approvedFee:'1%'})?.reply).toContain('1%');
 });
 it('no reminders when switched off',async()=>{
  const {actor,item,agency,get}=await setup('',true,[],2880);
@@ -155,7 +175,7 @@ it('working with another agency is not acceptance',()=>{
 });
 
 it('supervisor veto prevents any reply',async()=>{
- const {process,get,actor,connection}=await setup('Vreau să înțeleg ce servicii oferiți.');
+ const {process,get,actor,connection}=await setup('Oferiți și servicii de prezentare video pentru case?');
  vi.stubEnv('META_TOKEN_ENCRYPTION_KEY','emulator-key');
  await db.collection('communicationSecrets').doc(connection.id).set({agencyId:actor.agencyId,token:seal('test-only')});
  await db.collection('whatChimpRates').doc(randomUUID()).set({category:'service',prefix:'40',currency:'EUR',validFrom:'2020-01-01',validUntil:'2100-01-01',amountMicros:0});
@@ -170,7 +190,7 @@ it('manual complete requires evidence',async()=>{
  const root=db.collection('whatsappProspecting').doc(ctx.agencyId);
  const id=randomUUID();
  await db.collection('users').doc(ctx.uid).set({role:'agent',agencyId:ctx.agencyId});
- await root.collection('items').doc(id).set({uid:ctx.uid,decision:'collaborates',contractSentAt:now(5),rlv:'requested'});
+ await root.collection('items').doc(id).set({uid:ctx.uid,decision:'collaborates',addressComplete:true,termsAcceptedAt:now(4),contractSentAt:now(5),rlv:'requested'});
  await db.collection('agencies').doc(ctx.agencyId).collection('ownerListingFavorites').doc(id).set({isFavoriteActive:true});
  const result=await POST(new Request('https://localhost/api/communications/prospecting',{method:'POST',body:JSON.stringify({action:'rlv',id,rlv:'complete'})}));
  expect(result.status).toBe(400);
@@ -266,7 +286,7 @@ it('sends one eligible reminder even at both new-owner limits without reserving 
 });
 it('validates reminder gates, time zone and stages',()=>{
  const s=settingsSchema.parse({mode:'automatic',paused:false,send:true,connectionId:'test',template:'hello',reminders:2});
- const row={state:'read',acceptedAt:'2026-03-26T14:00:00Z',consent:true,contractStatus:'delivered',contractSentAt:'2026-03-26T15:00:00Z',decision:'collaborates',rlv:'requested'};
+ const row={state:'read',addressComplete:true,termsAcceptedAt:'2026-03-26T15:15:00Z',planRequestedAt:'2026-03-26T15:16:00Z',acceptedAt:'2026-03-26T14:00:00Z',consent:true,contractStatus:'delivered',contractSentAt:'2026-03-26T15:00:00Z',decision:'collaborates',rlv:'requested'};
  expect(followPlan(row,s)?.kind).toBe('plan');
  for(const patch of [{human:true},{rlv:'refused'},{rlv:'review'},{rlv:'complete'},{rlv:'unavailable'},{followCount:2},{contractStatus:'failed'},{consent:false},{closed:true}])
    expect(followPlan({...row,...patch},s)).toBeNull();

@@ -1,7 +1,7 @@
 import type { Firestore, DocumentData, DocumentReference, Transaction } from 'firebase-admin/firestore';
 import { favoriteRef, listingRef, testListing, matchesTest } from './isolation';
 import { activeDraft } from './drafts';
-import { contractMarker,signing,terms,uploadMarker } from './collaboration';
+import { contractMarker,goodbye,signing,terms,termsQuestion,uploadMarker,requestRLV } from './collaboration';
 import { followPlan } from './follow';
 import { activeMember } from './routing';
 import { prospectOwner } from '@/lib/crm/prospect';
@@ -71,7 +71,8 @@ export async function reserveDispatch(db: Firestore, ref: DocumentReference, job
       tx.update(ref,{status:'deferred',resumeAt:Date.now()+60000});
       return false;
     }
-    if (history.get('revoked') || (history.get('refused') && (initial || job.workflow)))
+    const closing=job.workflow?.goodbye===true&&job.workflow.replyId&&job.workflow.replyId===history.get('closingMessage')&&job.input.text===goodbye;
+    if (history.get('revoked') || (history.get('refused') && !closing && (initial || job.workflow)))
       throw new CommunicationError('Proprietarul a refuzat contactarea.',409);
     if (!initial && !job.workflow) return true;
     const [config, personal] = await Promise.all([tx.get(root), tx.get(root.collection('agents').doc(job.uid))]);
@@ -99,6 +100,13 @@ export async function reserveDispatch(db: Firestore, ref: DocumentReference, job
           config.get('revision') !== job.workflow.revision)
         throw new CommunicationError('Configurația sau prospectul s-a schimbat.',409);
       if (settings.paused || row.get('paused') || row.get('syncBlocked')) return defer(now + 60000);
+      if(job.workflow.goodbye&&(!closing||!row.get('farewellPending')||row.get('replyJob')!==ref.id||row.get('decision')!=='does_not_collaborate'||assigned.get('aiDoNotCall')))
+        throw new CommunicationError('Mesajul de încheiere nu mai este valabil.',409);
+      if(job.workflow.requestPlan&&(!row.get('planRequestPending')||!job.input.text?.includes(requestRLV)||row.get('rlv')||row.get('pendingDocument')))
+        throw new CommunicationError('Solicitarea releveului nu mai este actuală.',409);
+      if((job.workflow.requestPlan||job.workflow.notice||job.workflow.follow==='plan'||job.input.text?.includes(uploadMarker))&&
+          (!row.get('addressComplete')||!row.get('termsAcceptedAt')||!row.get('contractSentAt')||row.get('proposalFee')!==settings.approvedFee||row.get('decision')!=='collaborates'))
+        throw new CommunicationError('Lipsește confirmarea condițiilor de colaborare.',409);
       if(job.input.text?.includes(uploadMarker) && (!settings.uploads || row.get('decision')!=='collaborates'))
         throw new CommunicationError('Încărcarea nu mai este autorizată.',409);
       if(job.workflow.follow || job.workflow.notice){
@@ -125,7 +133,7 @@ export async function reserveDispatch(db: Firestore, ref: DocumentReference, job
           const document=await activeDraft(db,{agencyId:job.agencyId,uid:job.uid},tx);
           if(document?.id!==job.workflow.contractId || row.get('decision')!=='collaborates' || assigned.get('collaborationStatus')!=='collaborates' ||
             (job.workflow.renew ? (row.get('renewedAt') || row.get('contractDraftId')!==document?.id || !row.get('renewPending')) :
-              (row.get('contractSentAt') || !job.input.text.includes(terms) || !job.input.text.includes(signing))) ||
+              (row.get('contractSentAt') || !row.get('addressComplete') || row.get('proposalFee')!==settings.approvedFee || !job.input.text.endsWith(termsQuestion) || !job.input.text.includes(terms) || !job.input.text.includes(signing))) ||
             row.get('contractJob')!==ref.id || !job.input.text.includes(contractMarker))
             throw new CommunicationError('Acordul sau draftul contractului s-a modificat.',409);
         }

@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useCallback, useEffect, type ReactNode } from 'react';
+import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { MessageCircle, Settings2, RefreshCw, Pause, Play, ExternalLink, CheckCircle2 } from 'lucide-react';
 import type {BotChoice} from '@/lib/communications/prospecting/discovery';
-import { testTemplateName,asksCollaboration,invitation,terms,signing,requestRLV } from '@/lib/communications/prospecting/collaboration';
+import { addressQuestion,contractText,termsQuestion,testTemplateName,asksCollaboration,invitation,terms,signing,requestRLV } from '@/lib/communications/prospecting/collaboration';
+import {displayAddress,type OwnerAddress} from '@/lib/communications/prospecting/owner-address';
 import {stage,validReminder,reminderCopy} from '@/lib/communications/prospecting/follow';
 import { practiceCases } from '@/lib/communications/prospecting/academy';
 import { useCommunications } from '@/components/communications/useCommunications';
@@ -12,6 +13,7 @@ import { defaults, fields, portal, localTime, type Settings } from '@/lib/commun
 import type { Connection } from '@/lib/communications/model';
 
 type Row = {
+  ownerAddress?:OwnerAddress;addressComplete?:boolean;termsAcceptedAt?:string;termsQuote?:string;planRequestedAt?:string;planRequestPending?:boolean;farewellPending?:boolean;
   test?:boolean;
   planIds?:string[]; missing?:string; blocked?:string; mediaError?:string; coveredLevels?:string[]; promisedFor?:number; followAt?:number; followCount?:number;
   facts?:Record<string,{at:string;text:string}>;pendingDocument?:boolean;
@@ -36,10 +38,10 @@ type Data = {
 type Template = {providerId?:string;updatedAt?:string;editable?:boolean;name:string;language:string;bodyParameterCount:number;components:{type:string;text?:string}[];status:string;sendable:boolean;category:string};
 type Report = Awaited<ReturnType<typeof import('@/lib/communications/prospecting/report').report>>;
 type Run = (action:string,payload?:Record<string,unknown>)=>Promise<any>;
-const style='rounded-lg border bg-background px-3 py-2 text-sm min-w-0';
+const style='rounded-xl border border-border/80 bg-background px-3 py-2.5 text-sm min-w-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60';
 const btn=style+' inline-flex items-center justify-center gap-2 font-medium hover:bg-muted disabled:opacity-50';
-const primary=btn+' !bg-emerald-700 !text-white hover:!bg-emerald-800';
-const panel='rounded-2xl border bg-card p-4 shadow-sm sm:p-5';
+const primary=btn+' !border-transparent !bg-[#007d68] !text-white hover:!bg-[#006858] shadow-sm';
+const panel='min-w-0 rounded-2xl border border-border/70 bg-card p-4 shadow-[0_2px_8px_rgba(11,63,54,0.04)] sm:p-5';
 const muted='text-sm text-muted-foreground';
 const grid='grid gap-3 sm:grid-cols-2 xl:grid-cols-4';
 const states:Record<string,string>={selected:'Selectat',connection:'Lipsește conexiunea',phone:'Se caută telefonul',consent:'Verifică acordul',blocked:'Blocat',ready:'Pregătit',queued:'În coadă',deferred:'Amânat',sending:'Se trimite',accepted:'Acceptat de furnizor',delivered:'Livrat',read:'Citit',failed:'Eșuat',unknown:'De reconciliat',error:'Necesită verificare'};
@@ -139,7 +141,7 @@ function DraftInstructions({data,run}:{data:Data;run:Run}) {
   return <details className={panel}>
     <summary className="cursor-pointer font-semibold">Instrucțiuni Jarvis · {data.personalDraft?.name||data.agencyDraft?.name||'Încarcă draftul de colaborare'}</summary>
     <div className="mt-4 space-y-3">
-      <p className={muted}>Agentul 2 solicită acordul prin șablonul aprobat. În modul automat, Jarvis răspunde la întrebări și trimite draftul PDF printr-un link valabil 6 zile, doar după acceptarea colaborării.</p>
+      <p className={muted}>Agentul 2 trimite invitația aprobată. După acord, Jarvis cere adresa completă, explică termenii și oferă proiectul de contract pentru 6 zile. Cere RLV-ul doar după ce proprietarul confirmă condițiile.</p>
       <blockquote className="space-y-2 rounded-xl bg-muted p-4 text-sm">{data.settings.approvedFee&&<p>Comisionul este de {data.settings.approvedFee}.</p>}<p>{terms}</p><p>{signing}</p><p>{requestRLV}</p></blockquote>
       <p className={muted}>Draftul personal se aplică numai prospectelor tale și are prioritate față de cel al agenției. Încarcă un model nesemnat, fără datele unui proprietar.</p>
       {data.admin&&<Label title="Aplică documentul pentru"><select className={style} value={scope} onChange={e=>{setScope(e.target.value);setPreview('');}}>
@@ -198,7 +200,7 @@ function Pilot({data,run,s,templates,update}:{data:Data;run:Run;s:Settings;templ
           <option value="assisted">Asistat · aprobi răspunsurile</option><option value="automatic">Automat · răspunde singur</option></select></Label>
       </div>
       <Check title="Testează și încărcarea privată a RLV cu OCR (necesită ClamAV)" value={withPlan} onChange={v=>{display(undefined);enable(v);}}/>
-      <p className={muted}>Pentru probă folosește un telefon fără istoric în ImoDeus. În WhatChimp, setează adresa secretă pentru mesajele primite și trimise și oprește răspunsurile automate paralele. Folosește doar documente fictive.</p>
+      <p className={muted}>Pentru probă folosește un telefon fără istoric în ImoDeus. Verifică webhookul și oprește răspunsurile automate paralele înainte de test. Folosește doar documente fictive.</p>
       {!selected||templates.length?null:<p role="status">Creează o invitație în editor și selecteaz-o după aprobarea Meta.</p>}
     </>}
     {active&&<p className="whitespace-pre-line rounded-lg bg-muted p-3 text-sm">{data.testPreview}</p>}
@@ -294,9 +296,19 @@ function AccountPanel({data,s,run,update,version,saved,all,reload}:{data:Data;s:
   const [currency,setCurrency]=useState(data.connections.find(c=>c.id===s.connectionId)?.currency||a.currency);
   const [monthly,setMonthly]=useState(String(a.monthly)),[webhook,setWebhook]=useState('');
   const [feedback,inform]=useState(''),[connecting,pending]=useState(false);
+  const [replace,setReplace]=useState(false);
+  const [checkCount,recheck]=useState(0);
+  const [health,setHealth]=useState<{phone?:string;savedAt?:string;checkedAt?:string;hook?:boolean;error?:string}>({});
+  const api=useCommunications();
   const selected=bots[index];
   const sender=data.connections.find(c=>c.id===s.connectionId&&c.provider==='whatchimp');
   const modern=sender?.externalId.startsWith('ch_');
+  useEffect(()=>{
+    let current=true;setHealth({});
+    if(modern&&sender)void api('prospecting','POST',{action:'checkSavedAccount',connectionId:sender.id})
+      .then(r=>{if(current)setHealth(r);}).catch(e=>{if(current)setHealth({error:message(e)});});
+    return ()=>{current=false;};
+  },[modern,sender?.id,sender?.updatedAt,checkCount,api]);
   const connectAction=async(action:string,payload:Record<string,unknown>)=>{
     pending(true);inform('');
     try{return await run(action,payload);}catch(e){inform(message(e));}finally{pending(false);}
@@ -321,8 +333,25 @@ function AccountPanel({data,s,run,update,version,saved,all,reload}:{data:Data;s:
       {currency!=='EUR'&&<p role="alert">Bugetul este în EUR. Trimiterea rămâne blocată pentru o altă monedă.</p>}
       <div className="flex flex-wrap gap-4"><Check title="Încărcare privată a RLV" value={s.uploads} onChange={uploads=>update({uploads,vision:uploads})}/>
         {s.uploads&&<Check title="Verificare automată prin OCR" value={s.vision} onChange={vision=>update({vision})}/>}</div>
-      <form className="space-y-3 rounded-xl border p-4" onSubmit={async e=>{
+      {sender&&<section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/[.06] p-4">
+        <div className="flex items-start gap-3"><span className="rounded-full bg-[#008069] p-3 text-white"><MessageCircle size={21}/></span>
+          <div className="space-y-1"><p className="font-semibold">{sender.name} {health.phone&&' · '+health.phone}</p>
+          <p role="status" className={'text-sm font-medium '+(health.error?'text-amber-700':'text-emerald-700 dark:text-emerald-400')}>{health.error||(!modern?'Expeditor salvat':health.checkedAt?'Conexiune verificată · '+format(health.checkedAt):'Verific cheia salvată…')}</p>
+          <p className={muted}>Cheie salvată · {format(health.savedAt||sender.updatedAt)} · ascunsă pentru siguranță</p>
+          {modern&&<p className={muted}>{health.checkedAt?health.hook?'Webhook semnat verificat':'Webhook de verificat':sender.endpointId?'Webhook semnat configurat':'Webhook neconfigurat'}</p>}</div>
+        </div>
+        <div className="flex flex-wrap gap-2">{modern&&<button type="button" className={btn} disabled={connecting} onClick={()=>recheck(n=>n+1)}>Verifică legătura</button>}
+          <button type="button" className={btn} disabled={connecting} onClick={()=>{setReplace(!replace);setBots([]);setManual(false);inform('');}}>{replace?'Anulează':'Schimbă cheia API'}</button>
+          {modern&&!health.hook&&health.checkedAt&&<button type="button" className={btn} disabled={connecting} onClick={async()=>{if(await connectAction('provisionHook',{connectionId:sender.id}))recheck(n=>n+1);}}>Configurează webhookul</button>}
+        </div>
+      </section>}
+      {(!sender||replace)&&<form className="space-y-3 rounded-xl border p-4" onSubmit={async e=>{
         e.preventDefault();const form=e.currentTarget,fields=new FormData(form);const token=String(fields.get('token')||'').trim();
+        if(modern&&sender&&replace){
+          const result=await connectAction('connect',{token,name:s.agencyName,phoneId:sender.externalId,botId:sender.externalId,currency,discovered:true,replaceKey:true});
+          if(result){form.reset();saved(result.version);setReplace(false);recheck(n=>n+1);reload();inform(result.hookReady?'Cheia a fost verificată și salvată.':'Cheia a fost salvată. Verifică webhookul.');}
+          return;
+        }
         if(!manual&&!selected){
           const result=await connectAction('discover',{token});
           if(result){inform('Număr identificat. Confirmă selecția cu „Verifică și conectează”.');setBots(result.bots);pick(0);if(result.bots[0]?.currency)setCurrency(result.bots[0].currency);}
@@ -331,33 +360,36 @@ function AccountPanel({data,s,run,update,version,saved,all,reload}:{data:Data;s:
         if(sender&&!window.confirm(modern?'Reconectezi expeditorul? Expedierile rămân blocate.':'Reconectarea schimbă adresa secretă. Va trebui actualizată în WhatChimp. Continui?'))return;
         const result=await connectAction('connect',{token,name:s.agencyName,phoneId:(!manual&&selected?.phoneId)||fields.get('phoneId'),botId:manual?fields.get('botId'):selected?.botId,currency,discovered:!manual});
         if(result){
-          form.reset();setBots([]);pick(0);saved(result.version);
+          form.reset();setBots([]);pick(0);saved(result.version);setReplace(false);recheck(n=>n+1);
           inform(result.modern?(result.hookReady?'Conexiune verificată. Webhook configurat.':'Număr conectat. Reîncearcă configurarea webhookului.'):'Număr conectat. Configurează adresele de mai jos.');
           setWebhook(result.modern?'':location.origin+'/api/webhooks/whatchimp?connection='+result.id+'&key='+result.webhook);
           update(sender?.id===result.id?{connectionId:result.id}:{connectionId:result.id,template:'',variables:[],inviteReminder:'',planReminder:'',reopenTemplate:''});reload();
         }
       }}>
-        <h3 className="font-semibold">{sender?'Expeditor conectat · '+sender.name:'Conectare WhatChimp'}</h3>
+        <h3 className="font-semibold">{sender?'Înlocuiește cheia pentru același număr':'Conectare WhatChimp'}</h3>
         <Label title="Cheie API WhatChimp"><input className={style} name="token" autoComplete="off" type="password" minLength={8} required onChange={()=>{setBots([]);pick(0);}}/></Label>
         {!manual&&selected&&<Label title="Număr WhatsApp verificat"><select className={style} value={index} onChange={e=>{const i=Number(e.target.value);pick(i);if(bots[i].currency)setCurrency(bots[i].currency);}}>
           {bots.map((b,i)=><option key={b.botId+'-'+b.phoneId} value={i}>{b.display||b.phoneId||'Număr neafișat'}{!b.phoneId.startsWith('ch_')&&' · Bot '+b.botId}</option>)}</select></Label>}
-        {data.admin&&!selected?.phoneId.startsWith('ch_')&&<Check title="Cont vechi · introducere manuală" value={manual} onChange={setManual}/>}
+        {data.admin&&!modern&&!selected?.phoneId.startsWith('ch_')&&<Check title="Cont vechi · introducere manuală" value={manual} onChange={setManual}/>}
         {manual&&<Label title="WhatsApp Bot ID"><input className={style} name="botId" required inputMode="numeric"/></Label>}
         {(manual||selected&&!selected.phoneId)&&<Label title="Phone Number ID lipsă în răspunsul furnizorului"><input className={style} name="phoneId" required inputMode="numeric"/></Label>}
         {selected&&!selected.phoneId&&!data.admin&&<p role="alert">Administratorul trebuie să confirme identificatorul lipsă.</p>}
-        <div><button className={primary} disabled={connecting||Boolean(selected&&!selected.phoneId&&!data.admin)||!s.agencyName.trim()}>{manual||selected?'Verifică și conectează':'Identifică numerele'}</button></div>
+        <div><button className={primary} disabled={connecting||Boolean(selected&&!selected.phoneId&&!data.admin)||!s.agencyName.trim()}>{modern&&replace?'Verifică și salvează cheia':manual||selected?'Verifică și conectează':'Identifică numerele'}</button></div>
         {(connecting||feedback)&&<p className="rounded-lg bg-muted p-3 text-sm" role="status">{connecting?'Se verifică legătura cu WhatChimp…':feedback}</p>}
         <p className={muted}>Cheia se preia din WhatChimp → Settings → Integrations → API keys. Pentru un cont nou, selectează numărul fără Bot ID.</p>
-        {modern&&<div className="flex flex-wrap items-center gap-3"><span>{sender?.endpointId?'Webhook semnat configurat':'Configurarea webhookului este incompletă'}</span><button type="button" className={btn} disabled={connecting} onClick={async()=>{if(await connectAction('provisionHook',{connectionId:sender?.id}))inform('Webhook verificat.');}}>Verifică și configurează webhookul</button></div>}
+      </form>}
+      {sender&&!replace&&feedback&&<p className={muted} role="status">{feedback}</p>}
+      <div>
         {webhook&&<p className={muted}>Cheia se folosește doar pe server. La reconectare, adresele webhook se schimbă. Copiază-le acum și păstrează-le confidențiale.</p>}
         {webhook&&(['incoming','outgoing'] as const).map(d=><Label key={d} title={d==='incoming'?'Incoming · adresa secretă pentru primire':'Outgoing · adresa secretă pentru trimitere'}><input className={style} readOnly value={webhook+'&direction='+d} onFocus={e=>e.target.select()}/></Label>)}
         {webhook&&<p className={muted}>În WhatChimp → Bot Manager → Configuration → Webhook URL activează mesajele primite și trimise. Oprește răspunsurile automate paralele.</p>}
-      </form>
-      <div className="grid gap-2 text-sm sm:grid-cols-2">{([
+      </div>
+      <details className="rounded-xl border p-3"><summary className="cursor-pointer font-medium">Diagnostic și teste · {a.processing&&a.documents?'procesare disponibilă':'verifică procesarea'}</summary>
+      <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">{([
         ['Procesare la fiecare minut',a.processing],['Antivirus ClamAV',data.planScannerReady],['Probă PDF, stocare, acces temporar și OCR',a.documents],
-        ['Conexiune WhatChimp',!!sender],['Istoric WhatsApp confirmat',sender?.capabilities.receive?.status==='active'],
-        ['Webhook de test primit anterior',Boolean(sender?.testWebhook)],['Tarife România · '+a.currency,!expired],['Buget pentru mesaje',a.configured&&a.monthly>a.used&&currency==='EUR']
+        ['Conexiune WhatChimp',modern?!!health.checkedAt:!!sender],['Tarife România · '+a.currency,!expired],['Buget pentru mesaje',a.configured&&a.monthly>a.used&&currency==='EUR']
       ] as const).map(([label,ok])=><div key={label} className={ok?'text-emerald-700':'text-amber-700'}>{ok?'✓ ':'De verificat · '}{label}</div>)}</div>
+      <p className={muted+' mt-3'}>Istoric WhatsApp · {sender?.capabilities.receive?.status==='active'?'confirmat':'în așteptarea primului mesaj primit'} · Test izolat · {sender?.testWebhook?'eveniment primit':'neefectuat'}</p></details>
       {(expired||near)&&<p role="alert" className="text-sm text-amber-700">{expired?'Lipsesc tarife valabile. Expedierea este blocată.':'Actualizează tarifele înainte de '+format(a.until)+' pentru a evita oprirea expedierilor.'}</p>}
       <TemplateStudio key={data.uid} sender={sender} all={all} reload={reload} agency={s.agencyName}/>
       <Label title="Invitație pentru proprietari · fără variabile"><select className={style} value={s.template} onChange={e=>{const t=invitationChoices.find(t=>t.name===e.target.value);update({template:e.target.value,language:t?.language||'ro',variables:[]});}}>
@@ -373,11 +405,12 @@ function Configuration({data,run}:{data:Data;run:Run}) {
   const [s,set]=useState({...data.settings,connectionId:data.settings.connectionId||data.whatChimp?.connectionId||''});
   const [version,setVersion]=useState(data.version);
   const [reminderTemplates,setReminderTemplates]=useState<Template[]>([]);
-  const [accepted,setAccepted]=useState(false),[attachment,setAttachment]=useState(false);
+  const [phase,choosePhase]=useState('invite'),[attachment,setAttachment]=useState(false);
   const [templates,setTemplates]=useState<Template[]>([]);
   const [warning,warn]=useState('');
   const [all,setAll]=useState<Template[]>([]);
   const [epoch,bump]=useState(0);
+  const [area,selectArea]=useState('account');
   const [preview,show]=useState<Row[]>();
   const [example,change]=useState('');
   const [topic,chooseTopic]=useState(practiceCases[0].topic);
@@ -407,12 +440,17 @@ function Configuration({data,run}:{data:Data;run:Run}) {
     <Check key={p} title={p} value={s[key].includes(p)} onChange={on=>update({[key]:on?[...s[key],p]:s[key].filter(x=>x!==p)})}/>)}</div>;
   const template=templates.find(t=>t.name===s.template && t.language===s.language);
   if(data.whatChimp?.mode==='test')return <Pilot data={data} run={run} s={s} templates={templates} update={update}/>;
-  return <div className="space-y-4">
-    {data.manager?<AccountPanel data={data} run={run} s={s} update={update} all={all} reload={()=>bump(n=>n+1)} version={version} saved={setVersion}/>:<p className={panel}>Conexiunea agenției este administrată de alt coleg. Poți configura draftul și limita personală.</p>}
-    {data.manager&&<Pilot data={data} run={run} s={s} templates={templates} update={update}/>}
+  return <div className="grid items-start gap-4 lg:grid-cols-[210px_minmax(0,1fr)]">
+    <nav aria-label="Setări WhatsApp" className="flex flex-wrap gap-1 rounded-2xl border bg-card p-2 lg:sticky lg:top-24 lg:flex-col">
+      {Object.entries({account:'Cont și șabloane',...(data.manager?{test:'Test izolat'}:{}),...(data.admin?{selection:'Agentul 1 · Selecție',outreach:'Agentul 2 · Invitații',jarvis:'Jarvis · Conversații'}:{})}).map(([key,title])=>
+        <button key={key} type="button" aria-pressed={area===key} onClick={()=>selectArea(key)} className={'rounded-xl px-3 py-3 text-left text-sm font-medium '+(area===key?'bg-[#d9fdd3] text-[#075e54]':'hover:bg-muted')}>{title}</button>)}
+    </nav>
+    <div className="min-w-0 space-y-4">
+    <div hidden={area!=='account'}>{data.manager?<AccountPanel data={data} run={run} s={s} update={update} all={all} reload={()=>bump(n=>n+1)} version={version} saved={setVersion}/>:<p className={panel}>Conexiunea agenției este administrată de alt coleg. Poți configura draftul și limita personală.</p>}</div>
+    <div hidden={area!=='test'}>{data.manager&&<Pilot data={data} run={run} s={s} templates={templates} update={update}/>}</div>
     {!data.admin&&warning&&<p role="alert">{warning}</p>}
     {data.admin&&<>
-    <section className={panel+' space-y-4'}>
+    <section hidden={area!=='selection'} className={panel+' space-y-4'}>
       <div className="flex flex-wrap justify-between gap-3"><h2 className="font-semibold">Agentul 1 · Alegerea proprietăților</h2>
         <Check title="Selecție activă" value={s.collect} onChange={collect=>update({collect})}/></div>
       <div className={grid}>
@@ -431,7 +469,7 @@ function Configuration({data,run}:{data:Data;run:Run}) {
       <button className={btn} onClick={async()=>show((await run('simulate',{settings:s}))?.rows)}>Simulează selecția</button>
       {preview&&<div className={muted}>{preview.length===0?'Nu există proprietăți noi eligibile.':preview.map(r=><p key={r.id}>{r.score}/100 · {r.title} · {r.matches} cereri · {data.agents.find(a=>a.id===r.uid)?.name} · {r.assignment}</p>)}</div>}
     </section>
-    <section className={panel+' space-y-4'}>
+    <section hidden={area!=='outreach'} className={panel+' space-y-4'}>
       <div className="flex flex-wrap justify-between gap-3"><h2 className="font-semibold">Agentul 2 · Acord de colaborare</h2>
         <Check title="Trimiteri active" value={s.send} onChange={send=>update({send})}/></div>
       <div className={grid}>{input('hourly','Proprietari noi pe oră','number',1,10)}{input('daily','Proprietari noi pe zi','number',1,240)}
@@ -451,7 +489,7 @@ function Configuration({data,run}:{data:Data;run:Run}) {
       <div className="flex flex-wrap gap-4">{['Du','Lu','Ma','Mi','Jo','Vi','Sâ'].map((day,i)=><Check key={i} title={day} value={s.days.includes(i)} onChange={on=>update({days:on?[...s.days,i]:s.days.filter(d=>d!==i)})}/>)}</div>
       <p className={muted}>Programul folosește ora Bucureștiului. Plafonul WhatChimp se configurează în secțiunea Contul WhatChimp.</p>
     </section>
-    <details className={panel}><summary className="cursor-pointer font-semibold">Reveniri automate și verificarea RLV</summary>
+    <details hidden={area!=='outreach'} className={panel}><summary className="cursor-pointer font-semibold">Reveniri automate și verificarea RLV</summary>
       <p className={muted+' my-3'}>Revenirile sunt opționale și nu ocupă locuri pentru proprietari noi. Se trimit numai în program, după confirmarea livrării, în limita bugetului. O promisiune cu termen are prioritate.</p>
       <div className={grid}>
         {input('reminders','Maximum de reveniri pe conversație (0 oprește)','number',0,2)}
@@ -475,8 +513,8 @@ function Configuration({data,run}:{data:Data;run:Run}) {
         {!data.scannerConfigured&&<p role="alert">Scannerul pentru drafturile contractuale nu este configurat.</p>}
       </div>
     </details>
-    <details className={panel}><summary className="cursor-pointer font-semibold">Jarvis Academy · {s.mode==='off'?'Oprit':s.mode==='assisted'?'Asistat':'Automat'}</summary>
-      <div className={grid+' mt-4'}>{select('mode','Mod de răspuns',{off:'Oprit',assisted:'Cu aprobarea agentului',automatic:'Automat · colaborare, draft și RLV'})}
+    <details hidden={area!=='jarvis'} open className={panel}><summary className="cursor-pointer font-semibold">Jarvis Academy · {s.mode==='off'?'Oprit':s.mode==='assisted'?'Asistat':'Automat'}</summary>
+      <div className={grid+' mt-4'}>{select('mode','Mod de răspuns',{off:'Oprit',assisted:'Cu aprobarea agentului',automatic:'Automat · colaborare, adresă, condiții și RLV'})}
         {input('delay','Așteptare minimă în secunde','number',15,30)}</div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <div className="space-y-2">{input('approvedFee','Comision aprobat pentru vânzări (opțional)')}
@@ -503,15 +541,70 @@ function Configuration({data,run}:{data:Data;run:Run}) {
         </Label>
       </div>
       {property&&<p className={muted+' mt-2'}>{property}</p>}
-      <div className="mt-3 flex flex-wrap gap-3"><Check title="După acceptare și draft" value={accepted} onChange={setAccepted}/><Check title="Cu fișier primit" value={attachment} onChange={setAttachment}/></div>
-      <button className={btn+' mt-3'} disabled={!example.trim()} onClick={async()=>{const r=await run('analyze',{settings:s,text:example,property,accepted,attachment,previous:accepted?requestRLV:template?.components.find(c=>c.type==='BODY')?.text||invitation});respond(r?r.intent+' · '+r.summary+' · '+(r.reply || 'Transfer către agent')+' · '+(r.approved?'Eligibil pentru automatizare':'Necesită verificare'):'');}}>Testează cu AI fără expediere</button>
-      {answer&&<p className="mt-3 text-sm">{answer}</p>}
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <Label title="Etapa conversației"><select className={style} value={phase} onChange={e=>{choosePhase(e.target.value);respond('');}}>
+          <option value="invite">După invitație</option><option value="address">Așteptăm adresa</option><option value="conditions">Așteptăm acordul pentru condiții</option><option value="plan">Așteptăm RLV-ul</option>
+        </select></Label><Check title="Cu fișier primit" value={attachment} onChange={v=>{setAttachment(v);respond('');}}/>
+        <button className={primary} disabled={!example.trim()} onClick={async()=>{
+          const previous=phase==='plan'?requestRLV:phase==='conditions'?contractText({previous:'',approvedFee:s.approvedFee}):phase==='address'?addressQuestion:template?.components.find(c=>c.type==='BODY')?.text||invitation;
+          const r=await run('analyze',{settings:s,text:example,property,stage:phase,attachment,previous});
+          respond(r?(r.transfer?'Verificare de către agent · ':r.closed?'Conversație închisă · ':'')+r.intent+'\n'+(r.reply||'Fără răspuns automat'):'');
+        }}>Simulează fără expediere</button></div>
+        {answer&&<div className="mt-3 space-y-3 rounded-xl bg-[#eee8df] p-4 text-sm text-slate-900">
+          <div className="w-fit max-w-[88%] whitespace-pre-wrap rounded-xl rounded-tl-none bg-white p-3 shadow-sm">{example}</div>
+          <div className="ml-auto w-fit max-w-[88%] whitespace-pre-wrap rounded-xl rounded-tr-none bg-[#d9fdd3] p-3 shadow-sm">{answer}</div>
+        </div>}
     </details>
-    <div className="flex flex-wrap items-center gap-4">
+    <div className={area==='account'||area==='test'?'hidden':'flex flex-wrap items-center gap-4'}>
       <button className={primary} onClick={async()=>{const result=await run('save',{settings:s,version});if(result)setVersion(result.version);}}>Salvează setările</button>
       <p className={muted}>Salvarea păstrează starea curentă a automatizărilor.</p>
     </div>
     </>}
+    </div>
+  </div>;
+}
+
+type ThreadLine={id:string;text:string;direction:string;createdAt:string;status?:string;attachments?:{name:string}[]};
+function ChatHistory({row}:{row:Row}){
+  const api=useCommunications();
+  const [lines,setLines]=useState<ThreadLine[]>([]),[error,setError]=useState('');
+  const box=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    let active=true;
+    if(row.conversationId)api('conversations/'+encodeURIComponent(row.conversationId)+'/messages')
+      .then(result=>{if(active){setLines([...result.messages].reverse());setError('');}})
+      .catch(()=>{if(active)setError('Istoricul nu a putut fi încărcat. Verifică accesul în Inbox.');});
+    return ()=>{active=false;};
+  },[row.conversationId,row.replyId,row.replyState,row.contractStatus,row.lastReply,api]);
+  useEffect(()=>{if(box.current)box.current.scrollTop=box.current.scrollHeight;},[lines]);
+  if(!row.conversationId)return null;
+  return <div className="overflow-hidden rounded-2xl border">
+    <div className="flex items-center justify-between gap-2 bg-[#075e54] px-4 py-3 text-white"><strong className="text-sm">{row.phone||'Proprietar'}</strong>
+      <a href={'/inbox?conversationId='+row.conversationId} className="inline-flex items-center gap-1 text-xs font-medium hover:underline">Deschide în Inbox <ExternalLink size={14}/></a></div>
+    <div ref={box} role="log" aria-label="Istoric WhatsApp" className="max-h-96 min-h-32 space-y-3 overflow-y-auto bg-[#efeae2] p-4 text-slate-900 dark:bg-[#0b141a] dark:text-slate-100" style={{backgroundImage:'radial-gradient(#758d8120 1px, transparent 1px)',backgroundSize:'16px 16px'}}>
+      {!lines.length&&<p className="mx-auto w-fit rounded-lg bg-white/90 p-2 text-center text-xs text-slate-600">{error||row.lastReply||'Mesajele vor apărea aici.'}</p>}
+      {lines.map(m=><div key={m.id} className={'w-fit max-w-[88%] whitespace-pre-wrap rounded-xl px-3 py-2 text-sm shadow-sm [overflow-wrap:anywhere] '+(m.direction==='received'?'rounded-tl-none bg-white dark:bg-[#202c33]':'ml-auto rounded-tr-none bg-[#d9fdd3] dark:bg-[#005c4b]')}>
+        {m.text.replaceAll('[DRAFT_PDF]','[Proiect de contract]').replaceAll('[RLV_UPLOAD]','[Încărcare privată]')}
+        {m.attachments?.map((a,i)=><p key={i} className="font-medium">📎 {a.name||'Fișier'}</p>)}
+        <p className="mt-1 text-right text-[11px] opacity-70">{format(m.createdAt)} {m.direction==='sent'&&(m.status==='read'?' ✓✓ Citit':m.status==='delivered'?' ✓✓ Livrat':states[m.status||'']||m.status)}</p>
+      </div>)}
+    </div>
+  </div>;
+}
+function ProspectList({rows,run,data}:{rows:Row[];run:Run;data:Data}){
+  const [id,pick]=useState('');
+  const current=rows.find(r=>r.id===id)||rows[0];
+  if(!current)return null;
+  return <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(240px,30%)_minmax(0,1fr)]">
+    <aside className="max-h-72 overflow-auto rounded-2xl border bg-card lg:sticky lg:top-24 lg:max-h-[72vh]">
+      <h2 className="sticky top-0 z-[1] border-b bg-card px-4 py-3 font-semibold">Proprietăți · {rows.length}</h2>
+      {rows.map(r=><button key={r.id} aria-pressed={current.id===r.id} onClick={()=>pick(r.id)} className={'flex w-full items-center gap-3 border-b px-3 py-4 text-left last:border-0 '+(current.id===r.id?'bg-emerald-500/10 ring-1 ring-inset ring-emerald-500/30':'hover:bg-muted')}>
+        {r.image?.startsWith('https://')?<img loading="lazy" referrerPolicy="no-referrer" alt="" src={r.image} className="size-11 shrink-0 rounded-full object-cover"/>:<span className="rounded-full bg-emerald-600/10 p-3 text-emerald-600"><MessageCircle size={19}/></span>}
+        <span className="min-w-0 flex-1"><strong className="block truncate text-sm">{r.title||r.phone||'Proprietate'}</strong><span className="block truncate text-xs text-muted-foreground">{r.lastReply||r.location||r.source}</span>
+          <span className="mt-1 block truncate text-xs font-medium text-emerald-700 dark:text-emerald-400">{r.human?'De preluat':r.decision==='collaborates'?r.termsAcceptedAt?'Condiții acceptate':r.addressComplete?'Acord pentru condiții':'Adresă de completat':states[r.state]||r.state}</span></span>
+      </button>)}
+    </aside>
+    <Prospect key={current.id+'-'+current.replyId} r={current} run={run} data={data}/>
   </div>;
 }
 
@@ -532,9 +625,15 @@ function Prospect({r,run,data}:{r:Row;run:Run;data:Data}) {
       </div>
     </div>
     {r.reason&&<p className="text-sm text-amber-700 dark:text-amber-400">{r.reason}</p>}
-    {r.lastReply&&<div className="space-y-2 rounded-xl bg-muted/50 p-3 text-sm"><blockquote>„{r.lastReply}”</blockquote><p><strong>{r.intent}</strong> · {r.summary}</p></div>}
+    {r.acceptedAt&&<ol className="flex flex-wrap gap-2 text-xs">
+      {([['Invitație',r.acceptedAt],['Colaborare',r.decision==='collaborates'],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done],i)=>
+        <li key={label} className={'rounded-full px-3 py-1.5 '+(done?'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300':'bg-muted text-muted-foreground')}>{done?'✓':i+1} {label}</li>)}</ol>}
+    <ChatHistory row={r}/>
+    {r.ownerAddress&&<p className="text-sm"><strong>{r.addressComplete?'Adresă comunicată':'Adresă parțială'}</strong> · {displayAddress(r.ownerAddress)}</p>}
+    {r.termsAcceptedAt&&<p className="text-sm">Condiții confirmate · {format(r.termsAcceptedAt)} · „{r.termsQuote}”</p>}
+    {r.intent&&<p className={muted}>Jarvis · {r.intent}{r.summary&&r.summary!==r.lastReply?' · '+r.summary:''}</p>}
     {r.draft && r.uid===data.uid && !r.excluded && <div className="space-y-2">
-      <Label title="Răspuns propus de Jarvis"><textarea className={style} rows={3} readOnly={r.contractPending} value={draft} onChange={e=>setDraft(e.target.value)}/></Label>
+      <Label title="Răspuns propus de Jarvis"><textarea className={style} rows={3} readOnly={r.contractPending||r.planRequestPending||r.farewellPending} value={draft} onChange={e=>setDraft(e.target.value)}/></Label>
       <button className={primary} disabled={data.settings.paused || r.paused || !draft.trim()} onClick={()=>run('approve',{id:r.id,replyId:r.replyId,text:draft})}>Aprobă și trimite</button>
     </div>}
     {r.acceptedAt&&<div className="flex flex-wrap items-center gap-3 rounded-xl border p-3 text-sm">
@@ -555,7 +654,7 @@ function Prospect({r,run,data}:{r:Row;run:Run;data:Data}) {
       {r.planIds?.map((planId,i)=><button className={btn} key={planId} onClick={async()=>{
         const result=await run('viewPlan',{id:r.id,planId});if(result?.url)window.location.assign(result.url);
       }}>Descarcă documentul {i+1}</button>)}
-      {r.contractSentAt&&r.decision==='collaborates'&&<select disabled={r.pendingDocument} className={style} aria-label="Stare releveu" value={r.rlv||''} onChange={e=>{
+      {r.termsAcceptedAt&&r.contractSentAt&&r.decision==='collaborates'&&<select disabled={r.pendingDocument} className={style} aria-label="Stare releveu" value={r.rlv||''} onChange={e=>{
         const rlv=e.target.value;
         const reference=['complete','partial'].includes(rlv)&&!r.planIds?.length?window.prompt('Referința documentului verificat în afara ImoDeus (minimum 5 caractere)'):'';
         if(reference!==null)void run('rlv',{id:r.id,rlv,reference});
@@ -565,7 +664,7 @@ function Prospect({r,run,data}:{r:Row;run:Run;data:Data}) {
       </select>}
     </div>}
     <div className="flex flex-wrap gap-2">
-      {r.conversationId&&<a className={btn} href={'/inbox?conversationId='+r.conversationId}>Inbox <ExternalLink size={14}/></a>}
+
       {!r.excluded && !r.closed && <>
         {r.conversationId&&r.acceptedAt&&<button className={btn} onClick={()=>action(r.human?'resume':'takeover')}>{r.human?'Redă lui Jarvis':'Preia conversația'}</button>}
         <button className={btn} onClick={()=>action('suspend')}>{r.paused?'Reia':'Suspendă'}</button>
@@ -635,11 +734,17 @@ export default function ProspectingWhatsApp() {
   const matchesSection=(r:Row,key:string)=>key==='accepted'?r.decision==='collaborates':stage(r)===key;
   const visible=rows.filter(r=>section?matchesSection(r,section):Boolean(r.acceptedAt)===sent);
   const contacted=rows.filter(r=>r.acceptedAt).length;
-  return <main className="mx-auto max-w-7xl space-y-5 p-4 md:p-7">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><MessageCircle className="text-emerald-600"/> Prospectare WhatsApp</h1>
-        <p className={muted}>Ultima verificare · {format(data.lastRun)} &nbsp; Următoarea · {format(data.nextRun)}</p></div>
-      <div className="flex flex-wrap gap-2">
+  const connected=data.connections.find(c=>c.id===data.whatChimp?.connectionId&&c.provider==='whatchimp');
+  return <main className="mx-auto max-w-[1480px] space-y-4 p-3 md:p-6">
+    <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-gradient-to-r from-[#064e46] via-[#086c60] to-[#008069] px-5 py-5 text-white shadow-sm sm:px-7">
+      <div className="flex items-center gap-4">
+        <span className="hidden rounded-full bg-white/15 p-3 sm:block"><MessageCircle className="size-7"/></span>
+        <div><p className="mb-1 text-xs font-medium tracking-wide text-emerald-100">{s.agencyName} · {connected?'WhatChimp conectat':'Conectare în așteptare'}</p>
+          <h1 className="text-2xl font-semibold tracking-tight">{settings?'Setări WhatsApp':'Prospectare WhatsApp'}</h1>
+          <p className="mt-1 text-xs text-emerald-50">{s.paused?'În pauză':'Automatizări active'} · {data.deliveryAllowed?'Expediere autorizată':'Expedieri blocate'} · Ultima verificare {format(data.lastRun)}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2 text-foreground">
         <button className={btn} aria-label="Actualizează" onClick={()=>{warn('');void refresh().catch(e=>warn(message(e)));}}><RefreshCw size={16}/></button>
         <button className={btn} onClick={()=>open(!settings)}><Settings2 size={16}/>{settings?'Înapoi la listă':'Setări'}</button>
           {(data.admin||data.whatChimp?.uid===data.uid)&&<><button className={s.paused?primary:btn+' text-red-600'} disabled={busy||!data.configured||(s.paused&&data.whatChimp?.mode==='test'&&!data.deliveryAllowed)} onClick={()=>{
@@ -650,9 +755,9 @@ export default function ProspectingWhatsApp() {
       </div>
     </header>
     {(error||feedback||data.error)&&<div role="status" className={'sticky top-2 z-10 rounded-lg border bg-background p-3 shadow '+(error||data.error?'text-red-600':'text-emerald-700')}>{error||data.error||feedback}</div>}
-    <section className={grid}>
+    {!settings&&<><section className="grid grid-cols-2 divide-x overflow-hidden rounded-2xl border bg-card shadow-sm lg:grid-cols-4">
       {[[s.paused?'În pauză':'Activ','Automatizări'],[data.used+' / '+s.hourly,'Proprietari noi · 60 min'],[String(data.available),'Locuri disponibile pentru mine'],[data.today+' / '+s.daily,'Proprietari noi astăzi']].map(([value,label])=>
-        <div key={label} className={panel}><p className={muted}>{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></div>)}
+        <div key={label} className="p-4 sm:px-6"><p className={muted}>{label}</p><p className="mt-1 text-xl font-semibold tracking-tight text-[#007d68] dark:text-emerald-300">{value}</p></div>)}
     </section>
     <div className={panel+' flex flex-wrap items-center justify-between gap-3'}>
       <div className="space-y-1 text-sm"><p>Agentul 1 · {s.collect?'selecție activată':'oprit'} &nbsp; Agentul 2 · {s.send?'trimitere activată':'oprit'} &nbsp; Jarvis · {s.mode==='off'?'oprit':s.mode==='assisted'?'asistat':'automat'}</p>
@@ -661,12 +766,13 @@ export default function ProspectingWhatsApp() {
         <Label title="Proprietari noi pe oră · limita mea"><input className={style} type="number" min={1} max={s.hourly} required name="limit" key={data.limit} defaultValue={data.limit}/></Label>
         <button className={btn} disabled={busy}>Salvează</button></form>
     </div>
+    </>}
     {data.whatChimp?.mode==='test'?<div className="space-y-2 rounded-xl border border-amber-500 p-4 text-sm">
       {!data.deliveryAllowed&&<p role="status" className="font-semibold">Expedierile sunt blocate pe server. Testul poate fi pregătit și verificat fără a trimite mesaje.</p>}
       <strong>Test izolat WhatChimp {data.whatChimp.phone?'· +'+data.whatChimp.phone:''} · {s.paused?'în pauză':'activ'}</strong>
       <p>Trimiterile WhatsApp prin WhatChimp sunt reale și pot genera costuri. Jarvis folosește un PDF demonstrativ. Pentru oprire definitivă, pune testul în pauză și închide-l din Setări.</p>
       {data.testPreview&&<p className="whitespace-pre-line">{data.testPreview}</p>}
-    </div>:<>{data.whatChimp?.mode==='locked'&&<p className={panel}>Expedierile WhatChimp sunt blocate. Poți pregăti testul izolat din Setări fără să trimiți mesaje.</p>}<DraftInstructions data={data} run={run}/></>}
+    </div>:<><DraftInstructions data={data} run={run}/></>}
     {settings?<Configuration data={data} run={run}/>:<>
       <section className="space-y-4">
         <div className="flex flex-wrap gap-2 border-b">{['Proprietăți adăugate','Proprietăți prospectate'].map((name,i)=>
@@ -702,9 +808,11 @@ export default function ProspectingWhatsApp() {
           </div>}
         </details>}
         <p className={muted}>Pagina {pages.length} · {rows.length} proprietăți după filtrare · {rows.filter(r=>r.lastReply).length} răspunsuri · {rows.filter(r=>r.decision==='collaborates').length} colaborări acceptate · {rows.filter(r=>r.decision==='does_not_collaborate').length} refuzuri · {rows.filter(r=>r.contractSentAt).length} drafturi trimise</p>
-        {visible.map(r=><Prospect key={r.id+'-'+r.replyId} r={r} run={run} data={data}/>)}
-        {!visible.length&&<div className={panel+' py-12 text-center'}><h2 className="font-semibold">{data.configured?'Nu sunt proprietăți în această selecție.':'Automatizările așteaptă configurarea.'}</h2>
-          {!data.configured&&data.admin&&<button className={primary+' mt-4'} onClick={()=>open(true)}>Configurează prospectarea</button>}</div>}
+        <ProspectList rows={visible} run={run} data={data}/>
+        {!visible.length&&<div className="flex flex-col items-center rounded-2xl border bg-[#efeae2] px-5 py-12 text-center text-slate-800 dark:bg-[#0b141a] dark:text-slate-200" style={{backgroundImage:'radial-gradient(#758d8125 1px, transparent 1px)',backgroundSize:'16px 16px'}}>
+          <span className="mb-4 rounded-full bg-[#008069] p-4 text-white shadow-md"><MessageCircle size={28}/></span><h2 className="font-semibold">{data.configured?'Nu sunt proprietăți în această selecție.':'Automatizările așteaptă configurarea.'}</h2>
+          <p className="mt-2 max-w-md text-sm opacity-75">{section||rows.length?'Schimbă filtrul sau alege o altă categorie.':'După prima invitație, poți urmări aici răspunsurile proprietarilor și pașii parcurși de Jarvis.'}</p>
+          {data.manager&&<button className={primary+' mt-4'} onClick={()=>open(true)}>Cont și șabloane</button>}</div>}
         <div className="flex justify-between"><button className={btn} disabled={pages.length===1} onClick={()=>move(pages.slice(0,-1))}>Înapoi</button>
           <button className={btn} disabled={!data.cursor} onClick={()=>move([...pages,data.cursor!])}>Înainte</button></div>
       </section>

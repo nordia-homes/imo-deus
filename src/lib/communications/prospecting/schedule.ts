@@ -34,7 +34,7 @@ export async function scheduleNext(db:Firestore,actor:Actor,item:DocumentReferen
     if(!['delivered','read'].includes(previous.get('status')))return;
   }
   if(row.replyJob && !expired && !['read','delivered'].includes(row.replyState))return;
-  const notice=row.documentNotice && row.decision==='collaborates' && row.contractSentAt && !expired?row.documentNotice:null;
+  const notice=row.documentNotice && row.decision==='collaborates' && row.termsAcceptedAt && row.contractSentAt && !expired?row.documentNotice:null;
   const plan=followPlan(row,s,expired);
   if(!plan && !notice){
     if(expired && row.reopenedFor!==row.replyId)await intervention(db,actor,item,'Fereastră expirată. Verifică eligibilitatea și șablonul de reluare.');

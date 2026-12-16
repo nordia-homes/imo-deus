@@ -1,7 +1,7 @@
 import { Firestore } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import { afterAll,describe,expect,it,vi } from 'vitest';
-import { clearQuestion,conversationStep,invitation,proposal,question,terms,signing,requestRLV } from '../prospecting/collaboration';
+import { addressQuestion,goodbye,termsQuestion,clearQuestion,conversationStep,invitation,proposal,question,terms,signing,requestRLV } from '../prospecting/collaboration';
 import { whatChimpContent } from '../prospecting/sync';
 import { activeDraft,setDraft } from '../prospecting/drafts';
 import { reviewReply } from '../prospecting/jarvis';
@@ -19,11 +19,12 @@ vi.mock('@/firebase/admin',()=>({adminStorage:{bucket:()=>({file:()=>storage})}}
 it('separates collaboration from availability and explains all conditions before asking for the RLV',()=>{
   expect(clearQuestion(invitation)).toBe(true);
   for(const answer of ['Da','Accept colaborarea','Da, sunt de acord să colaborăm.','Da, colaborez','De acord!']) {
-    expect(conversationStep(answer,{previous:invitation})).toMatchObject({decision:'collaborates',contract:true,reply:proposal});
+    expect(conversationStep(answer,{previous:invitation})).toMatchObject({decision:'collaborates',reply:expect.stringContaining(addressQuestion)});
   }
   expect(proposal).toContain(terms);
   expect(proposal).toContain(signing);
-  expect(proposal).toContain(requestRLV);
+  expect(proposal).not.toContain(requestRLV);
+  expect(proposal).toContain(termsQuestion);
   expect(proposal).toContain('anexa contractului');
   expect(proposal).toContain('cu care am fost la vizionarea');
   expect(proposal).toContain('numai la vânzarea finală');
@@ -33,12 +34,12 @@ it('separates collaboration from availability and explains all conditions before
   }
   expect(conversationStep('Da, dacă aveți cumpărător',{previous:invitation})?.decision).toBeUndefined();
   expect(conversationStep('Nu doresc colaborare exclusivă',{previous:invitation})).toMatchObject({intent:'exclusivitate'});
-  expect(conversationStep('Da',{previous:signing+' '+question})).toMatchObject({contract:true});
+  expect(conversationStep('Da',{previous:signing+' '+question})).toMatchObject({decision:'collaborates'});
   expect(conversationStep('Nu vreau exclusivitate',{previous:invitation})?.reply).toContain(terms);
-  expect(conversationStep('Nu',{previous:invitation})).toMatchObject({decision:'does_not_collaborate',closed:true,reply:''});
+  expect(conversationStep('Nu',{previous:invitation})).toMatchObject({decision:'does_not_collaborate',closed:true,reply:goodbye});
   expect(conversationStep('STOP',{previous:invitation})).toMatchObject({closed:true,reply:''});
   expect(conversationStep('Putem joi la 16?',{previous:invitation})?.reply).toContain(signing);
-  expect(conversationStep('Nu',{previous:proposal,decision:'collaborates',sent:true})).toMatchObject({rlv:'unavailable'});
+  expect(conversationStep('Nu',{previous:requestRLV,decision:'collaborates',sent:true,termsAccepted:true})).toMatchObject({rlv:'unavailable'});
   expect(conversationStep('Da',{previous:proposal,decision:'collaborates',sent:true})?.contract).toBeUndefined();
   expect(conversationStep('',{previous:proposal,decision:'collaborates',sent:true,attachment:true})).toMatchObject({rlv:'review'});
   expect(whatChimpContent('{"document":{"filename":"releveu.pdf","url":"https://untrusted.invalid"}}')).toEqual({text:'',attachments:[{name:'releveu.pdf',type:'document'}]});
@@ -62,7 +63,7 @@ it('only quotes a validated agency fee and keeps the decision pending',()=>{
 
 it('quotes the agency rate with the draft and leaves unknown tax and discounts to the agent',()=>{
   const ctx={previous:invitation,approvedFee:'2%'};
-  for(const text of ['Ce comision aveți?', 'Comision?', 'Da', 'Da, colaborez. Cât este comisionul?']){
+  for(const text of ['Ce comision aveți?', 'Comision?', 'Da, colaborez. Cât este comisionul?']){
     const reply=conversationStep(text,ctx)!.reply;
     expect(reply.match(/2%/g)).toHaveLength(1);
     expect(reply).toContain(terms);
@@ -70,7 +71,7 @@ it('quotes the agency rate with the draft and leaves unknown tax and discounts t
   }
   for(const text of ['Include TVA?', 'Comisionul este negociabil?', 'Accept doar cu 1%'])
     expect(conversationStep(text,ctx)).toMatchObject({transfer:true,reply:''});
-  expect(conversationStep('Da',{previous:invitation})?.reply).toEqual(proposal);
+  expect(conversationStep('Da',{previous:invitation})?.reply).toContain(addressQuestion);
 });
 
 describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('full post-acceptance flow',()=>{
@@ -95,7 +96,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('full post-acceptance flow
       if(url==='https://scanner.example/check')return Response.json({safe:true});
       if(!url.endsWith('/whatsapp/send'))throw new Error('unexpected network request');
       messages.push(String((options.body as URLSearchParams).get('message')));
-      return Response.json({status:1,wa_message_id:'wamid.draft'});
+      return Response.json({status:1,wa_message_id:'wamid.'+messages.length});
     });
     vi.stubEnv('COMMUNICATIONS_SCAN_URL','https://scanner.example/check');
     vi.stubEnv('META_TOKEN_ENCRYPTION_KEY','test-only-key');
@@ -128,6 +129,18 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('full post-acceptance flow
       await process();
       expect((await favorite.get()).get('collaborationStatus')).toBe('collaborates');
       expect((await item.get()).get('contractSentAt')).toBeUndefined();
+      const rewind=async()=>{
+        const job=(await item.get()).get('replyJob');
+        await chat.collection('messages').doc(job).update({createdAt:stamp(120000)});
+        await chat.update({lastOutboundAt:stamp(120000),lastMessageAt:stamp(120000)});
+      };
+      await drainOutbound(db);
+      expect(messages[0]).toContain(addressQuestion);
+      await rewind();
+      await chat.collection('messages').where('externalId','==','yes').get().then(r=>r.docs[0].ref.update({createdAt:stamp(150000)}));
+      await inbound('Brașov, Strada Florilor nr. 7, ap. 3','address');
+      await process();
+      expect((await item.get()).get('addressComplete')).toBe(true);
       const queued=(await item.get()).get('contractJob');
       const pending=db.collection('communicationOutboundJobs').doc(queued);
       await pending.update({status:'unknown'});
@@ -135,16 +148,23 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('full post-acceptance flow
       await item.update({replyId:'previous-reply',replyState:'review'});
       await process();
       expect((await item.get()).data()).toMatchObject({human:true,decision:'collaborates',contractPending:false,contractJob:queued});
-      expect((await db.collection('communicationOutboundJobs').where('agencyId','==',agencyId).get()).size).toBe(1);
+      expect((await db.collection('communicationOutboundJobs').where('agencyId','==',agencyId).get()).size).toBe(2);
       await item.set(original);
       await pending.update({status:'queued'});
       await drainOutbound(db);
-      expect(messages).toEqual([proposal.replace(terms,'Comisionul este de 2%. '+terms).replace('[DRAFT_PDF]','https://storage.example/draft.pdf?temporary=1')]);
-      expect((await item.get()).data()).toMatchObject({decision:'collaborates',rlv:'requested',contractStatus:'accepted'});
+      expect(messages[1]).toEqual(proposal.replace(terms,'Comisionul agenției este de 2%. '+terms).replace('[DRAFT_PDF]','https://storage.example/draft.pdf?temporary=1'));
+      expect((await item.get()).data()).toMatchObject({decision:'collaborates',contractStatus:'accepted'});
       expect((await root.get()).get('slots')).toEqual(slots);
       await process();await drainOutbound(db);
-      expect(messages.length).toBe(1);
-      const job=(await item.get()).get('contractJob');
+      expect(messages.length).toBe(2);
+      expect((await item.get()).get('rlv')).toBeUndefined();
+      await rewind();
+      await chat.collection('messages').where('externalId','==','address').get().then(r=>r.docs[0].ref.update({createdAt:stamp(140000)}));
+      await inbound('Da','terms');await process();await drainOutbound(db);
+      expect(messages[2]).toContain(requestRLV);
+      expect((await item.get()).get('rlv')).toBe('requested');
+      await chat.collection('messages').where('externalId','==','terms').get().then(r=>r.docs[0].ref.update({createdAt:stamp(90000)}));
+      const job=(await item.get()).get('replyJob');
       await chat.collection('messages').doc(job).update({createdAt:stamp(120000)});
       await chat.update({lastOutboundAt:stamp(120000),lastMessageAt:stamp(120000)});
       await inbound('Atașez planul','plan',[{type:'document',name:'plan.pdf'}]);

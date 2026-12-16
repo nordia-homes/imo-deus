@@ -103,7 +103,7 @@ async function authorize(db:Firestore,tx:Transaction,b:Binding,source:string){
     !favorite.get('isFavoriteActive') || (owner && owner!==b.uid) || chat.get('assigneeId')!==b.uid ||
     chat.get('externalParticipantId')!==b.phone || chat.get('prospectItemId')!==b.listingId ||
     normalizeRomanianPhone(favorite.get('ownerPhone'))!==normalizeRomanianPhone(b.phone) ||
-    (source==='link' && (row.get('decision')!=='collaborates' || !row.get('contractSentAt'))) ||
+    (source==='link' && (row.get('decision')!=='collaborates' || !row.get('addressComplete') || !row.get('termsAcceptedAt') || !row.get('contractSentAt'))) ||
     ['refused','unavailable'].includes(row.get('rlv')))throw new CommunicationError('Încărcarea nu mai este disponibilă.',403);
   return {row,root,favorite};
 }
