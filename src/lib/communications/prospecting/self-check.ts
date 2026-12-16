@@ -1,6 +1,7 @@
 import type {Firestore} from 'firebase-admin/firestore';
 import {adminStorage} from '@/firebase/admin';
 import {temporaryDownload,readTemporaryPath} from './document-access';
+import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {scanPlan} from './plan-scanner';
 import {inspectPlan,planVerdict} from './rlv';
@@ -41,13 +42,17 @@ export async function documentSelfCheck(db:Firestore) {
         }
       }finally{await file.delete({ignoreNotFound:true});}
     }catch{ /* The diagnostic never logs signed URLs. */ }
-    const a=await inspectPlan(plan,'application/pdf');
-    result.plan=planVerdict(a.assessment,{propertyType:'apartment'}).status==='complete';
-    const {createCanvas}=await import('@napi-rs/canvas');
+    try{
+      const a=await inspectPlan(plan,'application/pdf');
+      result.plan=planVerdict(a.assessment,{propertyType:'apartment'}).status==='complete';
+    }catch{result.plan=false;}
+    const {createCanvas,GlobalFonts}=await import('@napi-rs/canvas');
+    GlobalFonts.registerFromPath(path.join(process.cwd(),'public','fonts','manrope','Manrope.ttf'),'ImoDeusOCR');
     const page=createCanvas(850,240),ctx=page.getContext('2d');
-    ctx.fillStyle='white';ctx.fillRect(0,0,850,240);ctx.fillStyle='black';ctx.font='36px sans-serif';
+    ctx.fillStyle='white';ctx.fillRect(0,0,850,240);ctx.fillStyle='black';ctx.font='36px ImoDeusOCR, sans-serif';
     ctx.fillText('RELEVEU APARTAMENT',40,70);ctx.fillText('Hol 9,00 mp Camera 15,50 mp Bucatarie',40,165);
-    await inspectPlan(page.toBuffer('image/png'),'image/png');result.ocr=true;
+    const image=await inspectPlan(page.toBuffer('image/png'),'image/png');
+    result.ocr=image.assessment.levels.includes('apartament') && image.assessment.kind!=='plan';
     result.ready=result.storage && result.signing && result.plan && result.ocr && result.scanner;
   }finally{await ref.set({...result,at:Date.now()});}
 }

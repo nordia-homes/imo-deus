@@ -27,11 +27,11 @@ export function classifyPlan(raw:string,lines:number,clipped:boolean,quality:num
 function geometry(canvas:Canvas){
   const w=canvas.width,h=canvas.height;
   const rgba=canvas.getContext('2d').getImageData(0,0,w,h).data;
-  let lines=0,border=0;
+  let lines=0,border=0,axes=0;
   // Count separated long dark runs along both axes. Marginal ink flags possible cropping.
   for(const vertical of [false,true]){
     const rows=vertical?w:h,cols=vertical?h:w;
-    let last=-20;
+    let last=-20,axisLines=0;
     for(let i=0;i<rows;i++){
       let run=0,longest=0;
       for(let j=0;j<cols;j++){
@@ -41,10 +41,11 @@ function geometry(canvas:Canvas){
         run=ink?run+1:0;
         if(run>longest)longest=run;
       }
-      if(longest>cols*0.10 && i-last>Math.max(4,rows*0.008)){lines++;last=i;}
+      if(longest>Math.max(cols*0.10,Math.max(w,h)*0.065) && i-last>Math.max(4,rows*0.008)){lines++;axisLines++;last=i;}
     }
+    if(axisLines>=2)axes++;
   }
-  return {lines,clipped:border>(w+h)*0.03};
+  return {lines:axes===2?lines:0,clipped:border>(w+h)*0.03};
 }
 
 export async function readFloorPlan(bytes:Buffer,mime:string){
@@ -71,9 +72,12 @@ export async function readFloorPlan(bytes:Buffer,mime:string){
   };
   try{
     if(mime==='application/pdf'){
-      const pdfjs=await import('pdfjs-dist/legacy/build/pdf.mjs');
+      // PDF.js resolves its native canvas package from import.meta.url. The build directory
+      // does not exist in App Hosting's runtime, so load the deployed module via Node.
+      const moduleUrl=pathToFileURL(path.join(process.cwd(),'node_modules','pdfjs-dist','legacy','build','pdf.mjs')).href;
+      const pdfjs:typeof import('pdfjs-dist/legacy/build/pdf.mjs')=await import(/* webpackIgnore: true */ /* @vite-ignore */ moduleUrl);
       pdfjs.GlobalWorkerOptions.workerSrc=pathToFileURL(path.join(process.cwd(),'node_modules','pdfjs-dist','legacy','build','pdf.worker.mjs')).href;
-      const task=pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useSystemFonts:true,maxImageSize:25000000});
+      const task=pdfjs.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useSystemFonts:true,maxImageSize:25000000,standardFontDataUrl:path.join(process.cwd(),'node_modules','pdfjs-dist','standard_fonts')+'/'});
       try{
         const pdf=await task.promise;
         if(pdf.numPages>6)throw new Error('Prea multe pagini pentru analiza automată.');
