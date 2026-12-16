@@ -2,7 +2,8 @@
 
 import { useState, useCallback, useEffect, type ReactNode } from 'react';
 import { MessageCircle, Settings2, RefreshCw, Pause, Play, ExternalLink, CheckCircle2 } from 'lucide-react';
-import { asksCollaboration,invitation,terms,signing,requestRLV } from '@/lib/communications/prospecting/collaboration';
+import type {BotChoice} from '@/lib/communications/prospecting/discovery';
+import { campaignTemplates,testTemplateName,asksCollaboration,invitation,terms,signing,requestRLV } from '@/lib/communications/prospecting/collaboration';
 import {stage,validReminder,reminderCopy} from '@/lib/communications/prospecting/follow';
 import { practiceCases } from '@/lib/communications/prospecting/academy';
 import { useCommunications } from '@/components/communications/useCommunications';
@@ -23,13 +24,14 @@ type Row = {
 };
 type Draft={name:string;at:string};
 type Data = {
+  manager:boolean;account:{monthly:number;currency:string;configured:boolean;used:number;until:string;processing:boolean;documents:boolean};
   deliveryAllowed?:boolean;liveAllowed?:boolean;
   whatChimp?:{mode:'test'|'live'|'locked';phone?:string;id:string;connectionId:string;uid?:string};testPreview?:string;
   planScannerReady?:boolean;scannerConfigured?:boolean;lagSeconds?:number;backlog?:number;
   agencyDraft?:Draft;personalDraft?:Draft;
   uid:string; admin:boolean; configured:boolean; settings:Settings; limit:number; used:number; own:number; today:number;
   available:number; next:number; lastRun?:string; nextRun?:number; error?:string; version:string; cursor:string|null;
-  agents:{id:string;name:string}[]; connections:Connection[]; items:Row[];
+  agents:{id:string;name:string}[]; connections:(Connection&{testWebhook?:string})[]; items:Row[];
 };
 type Template = {name:string;language:string;bodyParameterCount:number;components:{type:string;text?:string}[];status:string;sendable:boolean;category:string};
 type Report = Awaited<ReturnType<typeof import('@/lib/communications/prospecting/report').report>>;
@@ -169,25 +171,27 @@ type PilotResult={ready:boolean;preview:string;amount?:number;currency:string;ch
 function Pilot({data,run,s,templates,update}:{data:Data;run:Run;s:Settings;templates:Template[];update:(v:Partial<Settings>)=>void}) {
   const [phone,number]=useState(''),[repeat,confirmNumber]=useState('');
   const [confirmed,authorize]=useState(false);
-  const [mode,choose]=useState<'automatic'|'assisted'>('assisted');
+  const [mode,choose]=useState<'automatic'|'assisted'>('automatic');
   const [result,display]=useState<PilotResult>();
-  const [withPlan,enable]=useState(false);
+  const [withPlan,enable]=useState(s.uploads&&s.vision);
+  const [testChoice,selectTest]=useState<Template>();
+  const chosen=templates.find(t=>testChoice?t.name===testChoice.name&&t.language===testChoice.language:t.name===testTemplateName);
   const gate=data.whatChimp;
   const active=gate?.mode==='test';
   const senders=data.connections.filter(c=>c.provider==='whatchimp');
   const selected=senders.find(c=>c.id===s.connectionId);
-  const settings=active?data.settings:{...s,mode,uploads:withPlan,vision:withPlan};
+  const settings=active?data.settings:{...s,template:chosen?.name||'',language:chosen?.language||'ro',variables:Array(chosen?.bodyParameterCount||0).fill('title'),mode,uploads:withPlan,vision:withPlan};
   const check=async()=>display(await run('checkTest',{settings,phone:active?gate.phone:phone}));
   if(!senders.length)return <p className={panel}>Conectează un expeditor WhatChimp pentru a pregăti un test izolat.</p>;
   return <section className={panel+' space-y-4 border-amber-500/60'}>
     <h2 className="font-semibold">{active?'Test izolat · +'+gate.phone:'Test izolat WhatChimp'}</h2>
-    <p className={muted}>O singură proprietate fictivă, un singur număr autorizat. Agentul 1 și revenirile sunt oprite. Comisionul testat este 2%. <a className="underline" href="/api/communications/whatchimp-demo/draft" target="_blank" rel="noreferrer">Vezi PDF-ul demonstrativ</a> · <a className="underline" href="/api/communications/whatchimp-demo/rlv" download>Descarcă releveul fictiv</a></p>
+    <p className={muted}>O singură proprietate fictivă, un singur număr autorizat. Agentul 1 și revenirile sunt oprite. Comisionul testat este {data.account.configured?s.approvedFee||'2%':'2%'}.  <a className="underline" href="/api/communications/whatchimp-demo/draft" target="_blank" rel="noreferrer">Vezi PDF-ul demonstrativ</a> · <a className="underline" href="/api/communications/whatchimp-demo/rlv" download>Descarcă releveul fictiv</a></p>
     {!active&&<>
       <div className={grid}>
         <Label title="Expeditor de test"><select className={style} value={selected?.id||''} onChange={e=>{display(undefined);update({connectionId:e.target.value,template:'',variables:[]});}}>
           <option value="">Alege expeditorul</option>{senders.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Label>
-        <Label title="Invitație aprobată"><select className={style} value={templates.findIndex(t=>t.name===s.template&&t.language===s.language)} onChange={e=>{
-          display(undefined);const t=templates[Number(e.target.value)];if(t)update({template:t.name,language:t.language,variables:Array(t.bodyParameterCount).fill('title')});
+        <Label title="Invitație aprobată"><select className={style} value={chosen?templates.indexOf(chosen):-1} onChange={e=>{
+          display(undefined);selectTest(templates[Number(e.target.value)]);
         }}><option value="-1" disabled>Alege șablonul</option>{selected&&templates.map((t,i)=>t.bodyParameterCount<=1&&<option key={i} value={i}>{t.name} · {t.language}</option>)}</select></Label>
         <Label title="Mobil de test, diferit de expeditor"><input type="tel" className={style} value={phone} placeholder="07xx xxx xxx" onChange={e=>{display(undefined);number(e.target.value);authorize(false);}}/></Label>
         <Label title="Jarvis"><select className={style} value={mode} onChange={e=>{display(undefined);choose(e.target.value as typeof mode);}}>
@@ -198,7 +202,7 @@ function Pilot({data,run,s,templates,update}:{data:Data;run:Run;s:Settings;templ
       {!selected||templates.length?null:<p role="status">Așteptăm un șablon de marketing aprobat. Exemplu pentru WhatChimp · {invitation}</p>}
     </>}
     {active&&<p className="whitespace-pre-line rounded-lg bg-muted p-3 text-sm">{data.testPreview}</p>}
-    <button className={btn} disabled={!active&&(!phone||!selected||!s.template)} onClick={check}>Verifică fără expediere</button>
+    <button className={btn} disabled={!active&&(!phone||!selected||!chosen)} onClick={check}>Verifică fără expediere</button>
     {result&&<div className="space-y-2 text-sm" role="status">
       <ul className="grid gap-2 md:grid-cols-2">{result.checks.map(c=><li key={c.label} className={c.ok?'text-emerald-700':c.optional?'text-muted-foreground':'text-red-600'}>{c.ok?'✓ ':c.optional?'De verificat separat · ':'Blocaj · '}{c.label}</li>)}</ul>
       {result.amount!==undefined&&<p>Cost estimat pentru invitație · {result.amount/1000000} {result.currency}</p>}
@@ -219,6 +223,94 @@ function Pilot({data,run,s,templates,update}:{data:Data;run:Run;s:Settings;templ
   </section>;
 }
 
+function AccountPanel({data,s,run,update,version,saved,all,reload}:{data:Data;s:Settings;run:Run;update:(patch:Partial<Settings>)=>void;version:string;saved:(v:string)=>void;all:Template[];reload:()=>void}){
+  const [bots,setBots]=useState<BotChoice[]>([]),[index,pick]=useState(0),[manual,setManual]=useState(false);
+  const a=data.account;
+  const [currency,setCurrency]=useState(data.connections.find(c=>c.id===s.connectionId)?.currency||a.currency);
+  const [monthly,setMonthly]=useState(String(a.monthly)),[webhook,setWebhook]=useState(''),[copied,mark]=useState('');
+  const selected=bots[index];
+  const sender=data.connections.find(c=>c.id===s.connectionId&&c.provider==='whatchimp');
+  const onCopy=async(value:string)=>{try{await navigator.clipboard.writeText(value);mark(value);}catch{mark('manual');}};
+  const templates=campaignTemplates(s.agencyName);
+  const invitationChoices=all.filter(t=>t.status==='APPROVED'&&t.category==='MARKETING'&&t.sendable&&!t.bodyParameterCount&&t.name!==testTemplateName&&asksCollaboration(t.components.find(c=>c.type==='BODY')?.text||''));
+  const settings={...s,currency,monthly:Number(monthly)};
+  const expired=!a.until||Date.parse(a.until)<=Date.now();
+  const near=!!a.until&&Date.parse(a.until)-Date.now()<=7*86400000;
+  return <>
+    <section className={panel+' space-y-4'}>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Contul WhatChimp</h2>
+        <span className="text-sm font-medium">{data.deliveryAllowed?'Expediere autorizată pentru sesiunea curentă':'Expedieri blocate pe server'}</span></div>
+      <div className={grid}>
+        <Label title="Numele agenției"><input required maxLength={80} className={style} value={s.agencyName} onChange={e=>update({agencyName:e.target.value})}/></Label>
+        <Label title="Moneda contului"><select value={currency} className={style} onChange={e=>setCurrency(e.target.value)}>{['EUR','USD','RON'].map(c=><option key={c}>{c}</option>)}</select></Label>
+        <Label title="Plafon lunar WhatChimp (€)"><input className={style} type="number" step="0.01" min={0} max={150} value={monthly} onChange={e=>setMonthly(e.target.value)}/></Label>
+        <Label title="Comision aprobat"><input className={style} value={s.approvedFee} onChange={e=>update({approvedFee:e.target.value})}/></Label>
+      </div>
+      <div className="rounded-xl bg-muted p-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong>{a.used.toFixed(2)} € consumați și rezervați</strong><span>{a.configured?'Plafon salvat · '+a.monthly+' €':'Salvează plafonul pentru a-l aplica'}</span></div>
+        <progress aria-label="Buget utilizat" className="my-2 block h-2 w-full accent-emerald-700" max={a.monthly||1} value={a.used}/>
+        <p>Maximum 150 € pe agenție pentru mesajele WhatChimp din ImoDeus. Se reînnoiește lunar, la ora Bucureștiului. Abonamentul, taxele și mesajele din alte aplicații se facturează separat.</p></div>
+      {currency!=='EUR'&&<p role="alert">Bugetul este în EUR. Trimiterea rămâne blocată pentru o altă monedă.</p>}
+      <div className="flex flex-wrap gap-4"><Check title="Încărcare privată a RLV" value={s.uploads} onChange={uploads=>update({uploads,vision:uploads})}/>
+        {s.uploads&&<Check title="Verificare automată prin OCR" value={s.vision} onChange={vision=>update({vision})}/>}</div>
+      <form className="space-y-3 rounded-xl border p-4" onSubmit={async e=>{
+        e.preventDefault();const form=e.currentTarget,fields=new FormData(form);const token=String(fields.get('token')||'').trim();
+        if(!manual&&!selected){
+          const result=await run('discover',{token});
+          if(result){setBots(result.bots);pick(0);if(result.bots[0]?.currency)setCurrency(result.bots[0].currency);}
+          return;
+        }
+        if(sender&&!window.confirm('Reconectarea schimbă adresa secretă. Va trebui actualizată în WhatChimp. Continui?'))return;
+        const result=await run('connect',{token,name:s.agencyName,phoneId:(!manual&&selected?.phoneId)||fields.get('phoneId'),botId:manual?fields.get('botId'):selected?.botId,currency,discovered:!manual});
+        if(result){
+          form.reset();setBots([]);pick(0);saved(result.version);
+          setWebhook(location.origin+'/api/webhooks/whatchimp?connection='+result.id+'&key='+result.webhook);
+          update({connectionId:result.id,template:'',variables:[],inviteReminder:'',planReminder:'',reopenTemplate:''});reload();
+        }
+      }}>
+        <h3 className="font-semibold">{sender?'Expeditor conectat · '+sender.name:'Conectare WhatChimp'}</h3>
+        <Label title="Cheie API WhatChimp"><input className={style} name="token" autoComplete="off" type="password" minLength={8} required onChange={()=>{setBots([]);pick(0);}}/></Label>
+        {!manual&&selected&&<Label title="Număr WhatsApp verificat"><select className={style} value={index} onChange={e=>{const i=Number(e.target.value);pick(i);if(bots[i].currency)setCurrency(bots[i].currency);}}>
+          {bots.map((b,i)=><option key={b.botId+'-'+b.phoneId} value={i}>{b.display||b.phoneId||'Număr neafișat'} · Bot {b.botId}</option>)}</select></Label>}
+        {data.admin&&<Check title="Introducere manuală de rezervă" value={manual} onChange={setManual}/>}
+        {manual&&<Label title="WhatsApp Bot ID"><input className={style} name="botId" required inputMode="numeric"/></Label>}
+        {(manual||selected&&!selected.phoneId)&&<Label title="Phone Number ID lipsă în răspunsul furnizorului"><input className={style} name="phoneId" required inputMode="numeric"/></Label>}
+        {selected&&!selected.phoneId&&!data.admin&&<p role="alert">Administratorul trebuie să confirme identificatorul lipsă.</p>}
+        <div><button className={primary} disabled={Boolean(selected&&!selected.phoneId&&!data.admin)||!s.agencyName.trim()}>{manual||selected?'Verifică și conectează':'Identifică numerele'}</button></div>
+        <p className={muted}>Cheia se folosește doar pe server. La reconectare, adresele webhook se schimbă. Copiază-le acum și păstrează-le confidențiale.</p>
+        {webhook&&(['incoming','outgoing'] as const).map(d=><Label key={d} title={d==='incoming'?'Incoming · adresa secretă pentru primire':'Outgoing · adresa secretă pentru trimitere'}><input className={style} readOnly value={webhook+'&direction='+d} onFocus={e=>e.target.select()}/></Label>)}
+        <p className={muted}>În WhatChimp → Bot Manager → Configuration → Webhook URL activează mesajele primite și trimise. Oprește răspunsurile automate paralele.</p>
+      </form>
+      <div className="grid gap-2 text-sm sm:grid-cols-2">{([
+        ['Procesare la fiecare minut',a.processing],['Antivirus ClamAV',data.planScannerReady],['Probă PDF, stocare, acces temporar și OCR',a.documents],
+        ['Conexiune WhatChimp',!!sender],['Istoric WhatsApp confirmat',sender?.capabilities.receive?.status==='active'],
+        ['Webhook de test primit anterior',Boolean(sender?.testWebhook)],['Tarife România · '+a.currency,!expired],['Buget pentru mesaje',a.configured&&a.monthly>a.used&&currency==='EUR']
+      ] as const).map(([label,ok])=><div key={label} className={ok?'text-emerald-700':'text-amber-700'}>{ok?'✓ ':'De verificat · '}{label}</div>)}</div>
+      {(expired||near)&&<p role="alert" className="text-sm text-amber-700">{expired?'Lipsesc tarife valabile. Expedierea este blocată.':'Actualizează tarifele înainte de '+format(a.until)+' pentru a evita oprirea expedierilor.'}</p>}
+      <details className="space-y-3 rounded-xl border p-4" open={!sender||!all.length}>
+        <summary className="cursor-pointer font-semibold">Șabloane WhatsApp · 5 texte fără numele proprietarului</summary>
+        <p className={muted}>În <a className="underline" target="_blank" rel="noreferrer" href="https://app.whatchimp.com/whatsapp/bot/manager">WhatChimp → Message Templates</a> creează fiecare mesaj în română, categoria Marketing, doar text, fără antet, butoane sau variabile. După aprobare sincronizează șabloanele.</p>
+        <button className={btn} disabled={!sender} onClick={reload}>Actualizează starea șabloanelor</button>
+        {templates.map(t=>{
+          const match=all.find(m=>m.name===t.name&&m.language.split('_')[0]==='ro');
+          const exact=match?.components.find(c=>c.type==='BODY')?.text?.trim()===t.body;
+          const ready=exact&&match?.sendable&&match.status==='APPROVED'&&match.category==='MARKETING';
+          return <article key={t.name} className="space-y-2 border-t pt-3 text-sm">
+            <div className="flex flex-wrap justify-between gap-2"><strong>{t.label}</strong><span className={ready?'text-emerald-700':'text-muted-foreground'}>{!match?'Pregătit în ImoDeus':!exact?'Text diferit în WhatChimp':ready?'Aprobat':match.status}</span></div>
+            <code className="break-all">{t.name}</code><p>{t.body}</p>
+            <div className="flex flex-wrap gap-2">{[t.name,t.body].map((v,i)=><button key={i} className={btn} onClick={()=>void onCopy(v)}>{copied===v?'Copiat':i?'Copiază textul':'Copiază identificatorul'}</button>)}
+              {ready&&t.key!=='test'&&<button className={btn} onClick={()=>update({[t.key]:t.name,language:match.language,...(t.key==='template'?{variables:[]}:{})})}>{s[t.key]===t.name?'Selectat':'Folosește șablonul'}</button>}</div>
+          </article>;
+        })}
+        {copied==='manual'&&<p>Selectează și copiază manual textul.</p>}
+      </details>
+      <Label title="Invitație pentru proprietari · fără variabile"><select className={style} value={s.template} onChange={e=>{const t=invitationChoices.find(t=>t.name===e.target.value);update({template:e.target.value,language:t?.language||'ro',variables:[]});}}>
+        <option value="">Alege după aprobare</option>{invitationChoices.map(t=><option value={t.name} key={t.name+t.language}>{t.name} · {t.language}</option>)}
+      </select></Label>
+      <button className={primary} disabled={!monthly||Number(monthly)>150||Number(monthly)<0||!s.paused} onClick={async()=>{const r=await run('account',{profile:settings,version});if(r)saved(r.version);}}>Salvează contul și plafonul</button>
+    </section>
+  </>;
+}
+
 function Configuration({data,run}:{data:Data;run:Run}) {
   const api=useCommunications();
   const [s,set]=useState({...data.settings,connectionId:data.settings.connectionId||data.whatChimp?.connectionId||''});
@@ -227,7 +319,8 @@ function Configuration({data,run}:{data:Data;run:Run}) {
   const [accepted,setAccepted]=useState(false),[attachment,setAttachment]=useState(false);
   const [templates,setTemplates]=useState<Template[]>([]);
   const [warning,warn]=useState('');
-  const [url,setUrl]=useState('');
+  const [all,setAll]=useState<Template[]>([]);
+  const [epoch,bump]=useState(0);
   const [preview,show]=useState<Row[]>();
   const [example,change]=useState('');
   const [topic,chooseTopic]=useState(practiceCases[0].topic);
@@ -236,16 +329,17 @@ function Configuration({data,run}:{data:Data;run:Run}) {
   const update=(patch:Partial<Settings>)=>set(old=>({...old,...patch}));
   useEffect(()=>{
     let current=true;
-    setTemplates([]);setReminderTemplates([]);warn('');
+    setTemplates([]);setAll([]);setReminderTemplates([]);warn('');
     if(s.connectionId) api('templates/'+s.connectionId).then(r=>{
       if(!current)return;
+      setAll(r.data);
       const list=r.data.filter((t:Template)=>t.status==='APPROVED' && t.sendable && t.category==='MARKETING' && asksCollaboration(t.components.find(c=>c.type==='BODY')?.text || ''));
-      setReminderTemplates(r.data.filter((t:Template)=>t.status==='APPROVED' && t.sendable && t.category==='MARKETING' && !t.bodyParameterCount));
+      setReminderTemplates(r.data.filter((t:Template)=>t.status==='APPROVED' && t.sendable && t.name!==testTemplateName && t.category==='MARKETING' && !t.bodyParameterCount));
       setTemplates(list);
       if(!list.length)warn('Nu există un șablon de marketing aprobat care cere acordul de colaborare.');
     }).catch(e=>{if(current)warn(message(e));});
     return ()=>{current=false;};
-  },[api,s.connectionId]);
+  },[api,s.connectionId,epoch]);
   const input=(key:keyof Settings,title:string,type='text',min=0,max=1000000000)=>
     <Label key={key} title={title}><input className={style} type={type} value={String(s[key]??'')} min={min} max={max}
       onChange={e=>update({[key]:type==='number'?Number(e.target.value):e.target.value})}/></Label>;
@@ -257,23 +351,10 @@ function Configuration({data,run}:{data:Data;run:Run}) {
   const template=templates.find(t=>t.name===s.template && t.language===s.language);
   if(data.whatChimp?.mode==='test')return <Pilot data={data} run={run} s={s} templates={templates} update={update}/>;
   return <div className="space-y-4">
-    <Pilot data={data} run={run} s={s} templates={templates} update={update}/>
-    <details className={panel}><summary className="cursor-pointer font-semibold">Conectare WhatChimp</summary>
-      <form className={grid+' mt-4'} onSubmit={async e=>{
-        e.preventDefault();const form=e.currentTarget;
-        const result=await run('connect',Object.fromEntries(new FormData(form)));
-        if(result){form.reset();setVersion(result.version);setUrl(location.origin+'/api/webhooks/whatchimp?connection='+result.id+'&key='+result.webhook);
-          update({connectionId:result.id,template:'',variables:[]});}
-      }}>
-        {Object.entries({name:'Nume expeditor',phoneId:'Phone Number ID',botId:'WhatsApp Bot ID',token:'Cheie API'}).map(([key,title])=>
-          <Label key={key} title={title}><input required className={style} autoComplete="off" type={key==='token'?'password':'text'} name={key}/></Label>)}
-        <Label title="Moneda contului"><select name="currency" className={style}>{['EUR','RON','USD'].map(c=><option key={c}>{c}</option>)}</select></Label>
-        <button className={primary}>Verifică și conectează</button>
-      </form>
-      <p className={muted+' mt-2'}>Reconectarea schimbă cheia webhookului. Copiază noua adresă în WhatChimp.</p>
-      {url&&<Label title="Adresă secretă afișată doar acum"><input className={style} readOnly value={url} onFocus={e=>e.target.select()}/></Label>}
-      {url&&<p className={muted}>Copiază adresa acum în WhatChimp → Bot Manager → Configuration → Webhook URL, atât pentru mesajele primite cât și pentru cele trimise. Păstreaz-o confidențială.</p>}
-    </details>
+    {data.manager?<AccountPanel data={data} run={run} s={s} update={update} all={all} reload={()=>bump(n=>n+1)} version={version} saved={setVersion}/>:<p className={panel}>Conexiunea agenției este administrată de alt coleg. Poți configura draftul și limita personală.</p>}
+    {data.manager&&<Pilot data={data} run={run} s={s} templates={templates} update={update}/>}
+    {!data.admin&&warning&&<p role="alert">{warning}</p>}
+    {data.admin&&<>
     <section className={panel+' space-y-4'}>
       <div className="flex flex-wrap justify-between gap-3"><h2 className="font-semibold">Agentul 1 · Alegerea proprietăților</h2>
         <Check title="Selecție activă" value={s.collect} onChange={collect=>update({collect})}/></div>
@@ -302,7 +383,7 @@ function Configuration({data,run}:{data:Data;run:Run}) {
           <option value="">Alege numărul</option>{data.connections.map(c=><option key={c.id} value={c.id}>{c.name} · {c.provider==='whatchimp'?'WhatChimp':'Meta'}</option>)}</select></Label>
         <Label title="Șablon aprobat"><select className={style} value={template?templates.indexOf(template):''} onChange={e=>{
           const t=templates[Number(e.target.value)];if(t)update({template:t.name,language:t.language,variables:Array(t.bodyParameterCount).fill('title')});
-        }}><option disabled value="">Alege șablonul</option>{templates.map((t,i)=><option key={i} value={i}>{t.name} · {t.language}</option>)}</select></Label>
+        }}><option disabled value="">Alege șablonul</option>{templates.map((t,i)=>t.name!==testTemplateName&&<option key={i} value={i}>{t.name} · {t.language}</option>)}</select></Label>
         {s.variables.map((v,i)=><Label key={i} title={'Variabila '+(i+1)}><select className={style} value={v} onChange={e=>update({variables:s.variables.map((old,j)=>j===i?e.target.value as typeof v:old)})}>{fields.map(f=><option key={f} value={f}>{fieldNames[f]}</option>)}</select></Label>)}
       </div>
       <p className={muted}>Limitele se aplică numai primei invitații, la nivelul întregii agenții. Jarvis poate răspunde și după atingerea plafonului de 10 proprietari noi în 60 de minute.</p>
@@ -311,7 +392,7 @@ function Configuration({data,run}:{data:Data;run:Run}) {
       {warning&&<p role="alert">{warning}</p>}
       {template&&<p className="rounded-xl bg-muted p-3 text-sm">{template.components.find(c=>c.type==='BODY')?.text}</p>}
       <div className="flex flex-wrap gap-4">{['Du','Lu','Ma','Mi','Jo','Vi','Sâ'].map((day,i)=><Check key={i} title={day} value={s.days.includes(i)} onChange={on=>update({days:on?[...s.days,i]:s.days.filter(d=>d!==i)})}/>)}</div>
-      <p className={muted}>Programul folosește ora Bucureștiului. <a className="underline" href="/marketing/whatsapp">Gestionează bugetul în WhatsApp Studio</a></p>
+      <p className={muted}>Programul folosește ora Bucureștiului. Plafonul WhatChimp se configurează în secțiunea Contul WhatChimp.</p>
     </section>
     <details className={panel}><summary className="cursor-pointer font-semibold">Reveniri automate și verificarea RLV</summary>
       <p className={muted+' my-3'}>Revenirile sunt opționale și nu ocupă locuri pentru proprietari noi. Se trimit numai în program, după confirmarea livrării, în limita bugetului. O promisiune cu termen are prioritate.</p>
@@ -373,6 +454,7 @@ function Configuration({data,run}:{data:Data;run:Run}) {
       <button className={primary} onClick={async()=>{const result=await run('save',{settings:s,version});if(result)setVersion(result.version);}}>Salvează setările</button>
       <p className={muted}>Salvarea păstrează starea curentă a automatizărilor.</p>
     </div>
+    </>}
   </div>;
 }
 
@@ -477,7 +559,7 @@ export default function ProspectingWhatsApp() {
     lock(true);warn('');notify('');
     try {
       const result=await api('prospecting','POST',action==='uploadDraft'?payload.file:{action,...payload});
-      if(['checkTest','simulate','analyze','report','financeOptions','previewDraft','viewPlan'].includes(action))return result;
+      if(['discover','checkTest','simulate','analyze','report','financeOptions','previewDraft','viewPlan'].includes(action))return result;
       if(action==='finance')setReport(undefined);
       if(['prepareTest','closeTest','allowLive'].includes(action)){open(false);move(['']);tab(false);showSection('');find('');filter('');assign('');status('');decide('');since('');}
       const updated=await refresh();
@@ -498,8 +580,8 @@ export default function ProspectingWhatsApp() {
         <p className={muted}>Ultima verificare · {format(data.lastRun)} &nbsp; Următoarea · {format(data.nextRun)}</p></div>
       <div className="flex flex-wrap gap-2">
         <button className={btn} aria-label="Actualizează" onClick={()=>{warn('');void refresh().catch(e=>warn(message(e)));}}><RefreshCw size={16}/></button>
-        {data.admin&&<><button className={btn} onClick={()=>open(!settings)}><Settings2 size={16}/>{settings?'Înapoi la listă':'Setări'}</button>
-          <button className={s.paused?primary:btn+' text-red-600'} disabled={busy||!data.configured||(s.paused&&data.whatChimp?.mode==='test'&&!data.deliveryAllowed)} onClick={()=>{
+        <button className={btn} onClick={()=>open(!settings)}><Settings2 size={16}/>{settings?'Înapoi la listă':'Setări'}</button>
+          {(data.admin||data.whatChimp?.uid===data.uid)&&<><button className={s.paused?primary:btn+' text-red-600'} disabled={busy||!data.configured||(s.paused&&data.whatChimp?.mode==='test'&&!data.deliveryAllowed)} onClick={()=>{
             if(!s.paused||window.confirm(data.whatChimp?.mode==='test'?'Pornești testul? Se pot trimite mesaje WhatsApp reale, cu cost, doar către +'+data.whatChimp.phone+'.':'Pornești automatizările salvate? Trimiterile active pot contacta proprietari reali.')) {
               open(false);void run('pause',{paused:!s.paused,version:data.version,testId:data.whatChimp?.id});
             }
@@ -524,7 +606,7 @@ export default function ProspectingWhatsApp() {
       <p>Trimiterile WhatsApp prin WhatChimp sunt reale și pot genera costuri. Jarvis folosește un PDF demonstrativ. Pentru oprire definitivă, pune testul în pauză și închide-l din Setări.</p>
       {data.testPreview&&<p className="whitespace-pre-line">{data.testPreview}</p>}
     </div>:<>{data.whatChimp?.mode==='locked'&&<p className={panel}>Expedierile WhatChimp sunt blocate. Poți pregăti testul izolat din Setări fără să trimiți mesaje.</p>}<DraftInstructions data={data} run={run}/></>}
-    {settings&&data.admin?<Configuration data={data} run={run}/>:<>
+    {settings?<Configuration data={data} run={run}/>:<>
       <section className="space-y-4">
         <div className="flex flex-wrap gap-2 border-b">{['Proprietăți adăugate','Proprietăți prospectate'].map((name,i)=>
           <button key={name} onClick={()=>{showSection('');tab(Boolean(i));}} className={'border-b-2 px-3 py-3 text-sm font-semibold '+(!section&&sent===Boolean(i)?'border-emerald-600 text-emerald-700':'border-transparent text-muted-foreground')}>{name} · {i?contacted:rows.length-contacted}</button>)}</div>

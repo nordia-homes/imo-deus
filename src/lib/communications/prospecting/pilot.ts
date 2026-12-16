@@ -13,6 +13,7 @@ import { whatChimpTemplates } from './whatchimp';
 import { phoneClaim, previousContact, workspace } from './dispatch';
 import { defaults, settingsSchema, type Settings } from './settings';
 import { activeMember } from './routing';
+import {effectiveLimit,wcBudget} from './account';
 import { planScannerReady } from './plan-scanner';
 
 const testTitle='TEST ImoDeus · apartament fictiv cu două camere';
@@ -28,12 +29,13 @@ function testSettings(actor:Actor,input:DocumentData) {
 }
 
 export async function pilotChecks(db:Firestore,actor:Actor,s:Settings,phone:string) {
-  if(actor.role!=='admin')throw new CommunicationError('Acces administrator necesar.',403);
+  if(!['admin','agent'].includes(actor.role||''))throw new CommunicationError('Acces refuzat.',403);
   const checks:{label:string;ok:boolean;optional:boolean}[]=[];
   const add=(label:string,ok:boolean,optional=false)=>checks.push({label,ok,optional});
   const sender=agencyCollection(db,actor.agencyId,'channelConnections').doc(s.connectionId);
   const [conn,progress,secret]=await Promise.all([sender.get(),db.collection('communicationWorkerProgress').doc('prospecting').get(),
     db.collection('communicationSecrets').doc(s.connectionId).get()]);
+  if(actor.role!=='admin'&&conn.get('configuredBy')!==actor.uid)throw new CommunicationError('Conexiunea este gestionată de alt coleg.',403);
   const currency=conn.get('currency');
   const connected=conn.get('provider')==='whatchimp' && conn.get('status')==='connected' &&
     conn.get('agencyId')===actor.agencyId && Boolean(conn.get('botId') && secret.get('webhookHash'));
@@ -57,17 +59,26 @@ export async function pilotChecks(db:Firestore,actor:Actor,s:Settings,phone:stri
     whatsappRate(db,category,phone,currency,category==='service','whatchimp').catch(()=>null)));
   add('Tarif pentru invitația inițială',Boolean(marketing));
   add('Tarif pentru răspunsurile din conversație',Boolean(service));
-  const budget=await agencyCollection(db,actor.agencyId,'communicationBudgets').doc(nowIso().slice(0,7)+'-'+currency).get();
-  const free=(budget.get('limitMicros')||0)-(budget.get('reservedMicros')||0)-(budget.get('spentMicros')||0);
+  const [budget,config]=await Promise.all([wcBudget(db,actor.agencyId).get(),workspace(db,actor.agencyId).get()]);
+  const free=effectiveLimit(config.data(),budget.data(),currency)-(budget.get('reservedMicros')||0)-(budget.get('spentMicros')||0);
+  add('Bugetul este în EUR și corespunde contului',currency==='EUR');
   add('Buget pentru invitație și primul răspuns',Boolean(marketing && service && free>=marketing.amountMicros+service.amountMicros));
-  add('Antivirus local pentru încărcarea privată a RLV',await planScannerReady(),!s.uploads);
+  add('Antivirus ImoDeus pentru încărcarea privată a RLV',await planScannerReady(),!s.uploads);
   add('Mesaj primit confirmat prin istoricul WhatChimp',conn.get('capabilities.receive.status')==='active',true);
-  add('Webhook primit pentru numărul testat',conn.get('testWebhook')===stableId(s.connectionId,phone),true);
+  const session=config.get('whatChimp.id');
+  for(const direction of ['incoming','outgoing']){
+    add(direction==='incoming'?'Webhook de primire confirmat în acest test':'Webhook de trimitere confirmat în acest test',
+      Boolean(session && conn.get('testWebhook_'+direction)===stableId(session,s.connectionId,phone)),true);
+  }
+  if(s.vision && process.env.K_REVISION){
+    const diagnostics=await db.collection('communicationWorkerProgress').doc('whatChimpDocuments').get();
+    add('Probă de stocare, acces temporar și OCR finalizată',diagnostics.get('revision')===process.env.K_REVISION && diagnostics.get('ready')===true);
+  }
   return {checks,preview,ready:checks.every(c=>c.ok||c.optional),amount:marketing?.amountMicros,currency:currency||''};
 }
 
 export async function pilotAction(db:Firestore,actor:Actor,body:DocumentData) {
-  if(actor.role!=='admin')throw new CommunicationError('Acces administrator necesar.',403);
+  if(!['admin','agent'].includes(actor.role||'') || body.action==='allowLive'&&actor.role!=='admin')throw new CommunicationError('Acces administrator necesar.',403);
   const {agencyId,uid}=actor;
   const root=workspace(db,agencyId);
   const prepare=body.action==='prepareTest';
@@ -83,8 +94,10 @@ export async function pilotAction(db:Firestore,actor:Actor,body:DocumentData) {
   }
   return db.runTransaction(async tx=>{
     const [config,member]=await Promise.all([tx.get(root),tx.get(db.collection('users').doc(uid))]);
-    if(!activeMember(member.data(),agencyId) || member.get('role')!=='admin')throw new CommunicationError('Acces revocat.',403);
+    if(!activeMember(member.data(),agencyId) || member.get('role')!==actor.role)throw new CommunicationError('Acces revocat.',403);
     const current=config.get('settings') || defaults;
+    if(actor.role!=='admin' && (config.get('whatChimp.mode')==='live'||!prepare&&config.get('whatChimp.uid')!==uid))
+      throw new CommunicationError('Acest test nu îți aparține.',403);
     const gate=config.get('whatChimp') as Gate|undefined;
     if(!current.paused || body.version!==(config.get('version')||''))throw new CommunicationError('Oprește automatizările și actualizează pagina.',409);
     const version=randomUUID(),updatedAt=nowIso(),at=Date.now();
@@ -93,6 +106,7 @@ export async function pilotAction(db:Firestore,actor:Actor,body:DocumentData) {
       if(gate?.mode==='test')throw new CommunicationError('Închide testul anterior.',409);
       const {connectionId}=s;
       const sender=await tx.get(agencyCollection(db,agencyId,'channelConnections').doc(connectionId));
+      if(actor.role!=='admin' && (sender.get('configuredBy')!==uid||config.get('whatChimp.connectionId')!==connectionId))throw new CommunicationError('Acces refuzat.',403);
       if(sender.get('provider')!=='whatchimp'||sender.get('status')!=='connected'||sender.get('agencyId')!==agencyId)
         throw new CommunicationError('Alege o conexiune WhatChimp activă.');
       const conversationId=stableId(connectionId,phone);
@@ -115,7 +129,7 @@ export async function pilotAction(db:Firestore,actor:Actor,body:DocumentData) {
         purpose:'marketing',status:'granted',source:'whatchimp-test',testId:version,recordedBy:uid,recordedAt:updatedAt};
       tx.create(consent.ref,receipt);
       tx.create(consent.ref.collection('history').doc(version),receipt);
-      tx.set(root,{...base,settings:s,whatChimp,beforeTest:current,testPreview:body.preview},{mergeFields:[...Object.keys(base),'settings','whatChimp','beforeTest','testPreview']});
+      tx.set(root,{...base,settings:{...s,agencyName:current.agencyName||s.agencyName,approvedFee:config.get('whatChimpProfile')&&current.approvedFee||'2%'},whatChimp,beforeTest:current,testPreview:body.preview},{mergeFields:[...Object.keys(base),'settings','whatChimp','beforeTest','testPreview']});
     } else {
       if(live && (gate?.mode==='test' || body.confirmation!=='PRODUCȚIE' || !gate?.connectionId))
         throw new CommunicationError('Confirmă separat activarea pentru proprietari reali.',409);

@@ -18,7 +18,7 @@ export function phoneClaim(db: Firestore, agencyId: string, phone: string) {
   return agencyCollection(db, agencyId, 'aiOutreachPhoneClaims').doc(createHash('sha256').update(local).digest('hex'));
 }
 export function templateValues(s: Settings, listing: DocumentData) {
-  return s.variables.map(key => String(key === 'name' ? listing.ownerName || '' : listing[key] || '').trim());
+  return s.variables.map(key => String(listing[key] || '').trim());
 }
 export function eligibleListing(row: DocumentData | undefined, settings: Settings, now: number) {
   if (!row?.isCanonical || row.publicationStatus !== 'ready' || row.ownerType !== 'owner') return false;

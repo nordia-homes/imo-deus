@@ -112,7 +112,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('concurrent introductory m
         postedAt:now,ownerPhone:'0712345678',source:'imoradar24',title:'Apartament luminos',propertyType:'apartment',transactionType:'sale'});
       await db.collection('whatChimpRates').doc(randomUUID()).set({category:'marketing',prefix:'40',currency:'EUR',
         validFrom:'2020-01-01',validUntil:'2100-01-01',amountMicros:120});
-      await agency.collection('communicationBudgets').doc(new Date().toISOString().slice(0,7)+'-EUR').set({limitMicros:200});
+      await agency.collection('communicationBudgets').doc((await import('../prospecting/account')).monthId()).set({limitMicros:200});
       await Promise.all([collectOne(db,actor,s,'v1'),collectOne(db,actor,s,'v1')]);
       const item=root.collection('items').doc(listingId);
       expect((await root.get()).get('selectedAt')).toHaveLength(1);

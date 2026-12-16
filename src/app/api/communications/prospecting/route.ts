@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { assistantContext, collectionFor } from '@/lib/ai-assistant/access';
 import { isDemoAgencyId } from '@/lib/demo/guards';
 import { financeOptions, confirmFinance } from '@/lib/communications/prospecting/finance';
-import {planScannerReady} from '@/lib/communications/prospecting/plan-scanner';
+import {planScannerReady,scannerConfigured} from '@/lib/communications/prospecting/plan-scanner';
 import { viewPlan } from '@/lib/communications/prospecting/rlv';
 import { setDraft,draftLink,activeDraft } from '@/lib/communications/prospecting/drafts';
 import { uploadMarker,contractMarker } from '@/lib/communications/prospecting/collaboration';
@@ -19,6 +19,9 @@ import { activeMember } from '@/lib/communications/prospecting/routing';
 import { report } from '@/lib/communications/prospecting/report';
 import { pilotAction, pilotChecks } from '@/lib/communications/prospecting/pilot';
 import { deliveryAllowed, favoriteRef } from '@/lib/communications/prospecting/isolation';
+import {accountOverview,saveAccount} from '@/lib/communications/prospecting/account';
+import {discoverBots} from '@/lib/communications/prospecting/discovery';
+import {testTemplateName} from '@/lib/communications/prospecting/collaboration';
 import { connectWhatChimp } from '@/lib/communications/prospecting/whatchimp';
 
 export const runtime = 'nodejs';
@@ -40,28 +43,32 @@ async function handle(request: Request) {
       query = query.startAfter(after);
     }
     const [config,agent,rows,connections,users] = await Promise.all([
-      root.get(),personal.get(),query.limit(51).get(),admin ? connectionList(db,agencyId) : [],
+      root.get(),personal.get(),query.limit(51).get(),connectionList(db,agencyId),
       db.collection('users').where('agencyId','==',agencyId).select('name','displayName','role').get(),
     ]);
-    const s = settingsSchema.parse(config.get('settings') || {agentId:uid});
+    const s = settingsSchema.parse(config.get('settings') || {agentId:uid,approvedFee:'2%',uploads:true,vision:true});
+    const owner=connections.find(c=>c.id===config.get('whatChimp.connectionId')) as (typeof connections[number]&{configuredBy?:string})|undefined;
+    const myTest=config.get('whatChimp.mode')==='test'&&config.get('whatChimp.uid')===uid;
+    const manager=admin||myTest||(!config.get('whatChimp.connectionId')?!config.get('whatChimpProfile.uid')||config.get('whatChimpProfile.uid')===uid:owner?.configuredBy===uid);
+    const account=await accountOverview(db,ctx,config.data()||{});
     const limit = Math.min(s.hourly,agent.get('limit') || s.hourly);
     const now = Date.now();
     const {used,own,available,next} = quota(config.get('slots') || [],s.hourly,uid,limit,now);
     const page = rows.docs.slice(0,50);
     const chats = !admin ? page.filter(d=>d.get('conversationId')).map(d=>collectionFor(ctx,'conversations').doc(d.get('conversationId'))) : [];
     const hidden = new Set(chats.length ? (await db.getAll(...chats)).filter(c=>!c.exists || c.get('assigneeId') && c.get('assigneeId')!==uid).map(c=>c.id) : []);
-    return {admin,uid,limit,used,own,available,next,lagSeconds:config.get('lagSeconds')||0,backlog:config.get('backlog')||0,
-      deliveryAllowed:admin && await deliveryAllowed(db,agencyId,config.get('whatChimp')),
+    return {admin,manager,account,uid,limit,used,own,available,next,lagSeconds:config.get('lagSeconds')||0,backlog:config.get('backlog')||0,
+      deliveryAllowed:(admin||myTest) && await deliveryAllowed(db,agencyId,config.get('whatChimp')),
       liveAllowed:admin && Boolean(config.get('whatChimp.connectionId')) && await deliveryAllowed(db,agencyId,{...config.get('whatChimp'),mode:'live'}),
-      whatChimp:admin ? config.get('whatChimp') || null : config.get('whatChimp.mode')==='test'?{mode:'test'}:null,
-      testPreview:admin ? config.get('testPreview') || '' : '',
-      planScannerReady:admin?await planScannerReady():undefined,scannerConfigured:Boolean(process.env.COMMUNICATIONS_SCAN_URL?.startsWith('https://')),personalDraft:agent.get('contractDraft') || null,
+      whatChimp:manager ? config.get('whatChimp') || null : config.get('whatChimp.mode')==='test'?{mode:'test'}:null,
+      testPreview:manager ? config.get('testPreview') || '' : '',
+      planScannerReady:await planScannerReady(),scannerConfigured:scannerConfigured(),personalDraft:agent.get('contractDraft') || null,
       agencyDraft:config.get('contractDraft') || null,configured:Boolean(config.get('settings')),
       today:config.get('date')===localTime(now).date ? config.get('count') || 0 : 0,
-      settings:admin ? s : {paused:s.paused,collect:s.collect,send:s.send,mode:s.mode,hourly:s.hourly,daily:s.daily},
+      settings:admin ? s : {...defaults,agentId:uid,...(manager?{agencyName:s.agencyName,template:s.template,language:s.language,approvedFee:s.approvedFee||'2%',connectionId:s.connectionId,variables:s.variables,vision:s.vision,uploads:s.uploads,inviteReminder:s.inviteReminder,planReminder:s.planReminder,reopenTemplate:s.reopenTemplate}:{}),paused:s.paused,collect:s.collect,send:s.send,mode:s.mode,hourly:s.hourly,daily:s.daily},
       version:config.get('version') || '',lastRun:config.get('lastRun'),nextRun:config.get('nextRun'),error:config.get('error'),
       agents:users.docs.filter(d=>['admin','agent'].includes(d.get('role'))).map(d=>({id:d.id,name:d.get('displayName') || d.get('name') || d.id})),
-      connections:connections.filter(c=>c.channel==='whatsapp' && c.status==='connected'),
+      connections:connections.filter(c=>(admin || c.provider==='whatchimp')&&c.channel==='whatsapp' && c.status==='connected'),
       items:page.filter(d=>!hidden.has(d.get('conversationId'))).map(d=>{
         const {finance,financeVersion,...row}=d.data();
         return {...row,id:d.id,...(admin?{finance,financeVersion}:{})};
@@ -77,7 +84,15 @@ async function handle(request: Request) {
   }
   const body = await request.json();
   const action = z.string().parse(body.action);
-  if (['connect','save','simulate','analyze','pause','report','finance','financeOptions'].includes(action) && !admin)
+  if(action==='discover')return {bots:await discoverBots(body.token)};
+  if(action==='account')return saveAccount(db,ctx,body);
+  if(action==='save' && body.settings?.template===testTemplateName)throw new CommunicationError('Șablonul demonstrativ este rezervat testelor.');
+  if(action==='pause'&&!admin){
+    const c=await root.get();
+    if(c.get('whatChimp.mode')!=='test'||c.get('whatChimp.uid')!==uid||!body.testId||body.testId!==c.get('whatChimp.id'))
+      throw new CommunicationError('Poți controla doar testul tău.',403);
+  }
+  if (['save','simulate','analyze','report','finance','financeOptions'].includes(action) && !admin)
     throw new CommunicationError('Drepturi de administrator necesare.',403);
   if(action==='removeDraft')return setDraft(db,ctx,z.enum(['personal','agency']).parse(body.scope),null);
   if(action==='previewDraft'){
@@ -90,7 +105,7 @@ async function handle(request: Request) {
     const config=await root.get();
     const gate=config.get('whatChimp');
     if(gate?.mode==='test'){
-      if(!admin || uid!==gate.uid || body.testId!==gate.id || body.version!==config.get('version'))
+      if(uid!==gate.uid || body.testId!==gate.id || body.version!==config.get('version'))
         throw new CommunicationError('Confirmă explicit pornirea testului pentru numărul configurat.',409);
       const checks=await pilotChecks(db,ctx,settingsSchema.parse(config.get('settings')),gate.phone);
       if(!checks.ready || checks.preview!==config.get('testPreview'))
@@ -123,6 +138,7 @@ async function handle(request: Request) {
         return;
       }
       const gate=config.get('whatChimp');
+      if(action==='pause' && !admin && (gate?.mode!=='test'||gate.uid!==uid||gate.id!==body.testId))throw new CommunicationError('Acces revocat.',403);
       if(gate?.mode==='test' && action==='save')throw new CommunicationError('Închide testul înainte să modifici setările.',409);
       if (action==='pause' && !config.get('settings')) throw new CommunicationError('Salvează mai întâi configurația.');
       if ((action==='save' || body.paused===false) && body.version!==(config.get('version') || ''))

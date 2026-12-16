@@ -4,6 +4,8 @@ import { adminStorage } from '@/firebase/admin';
 import type { Actor } from '../model';
 import { CommunicationError, nowIso } from '../server';
 import { testDraftId } from './isolation';
+import {temporaryDownload} from './document-access';
+import { scanPlan } from './plan-scanner';
 import { activeMember } from './routing';
 
 export type Draft={id:string;name:string;uploadedBy:string;at:string};
@@ -34,12 +36,15 @@ export async function setDraft(db:Firestore,actor:Actor,scope:string,file:File|n
     const bytes=Buffer.from(await file.arrayBuffer());
     if(bytes.subarray(0,5).toString()!=='%PDF-' || !bytes.subarray(-2048).includes('%%EOF'))
       throw new CommunicationError('Documentul nu este un PDF valid.');
+    if(process.env.SALES_DOCUMENT_SCAN_URL || process.env.SALES_DOCUMENT_SCAN_TOKEN)await scanPlan(bytes,'application/pdf');
+    else {
     const scanner=process.env.COMMUNICATIONS_SCAN_URL;
     if(!scanner?.startsWith('https://')) throw new CommunicationError('Configurează verificarea de siguranță a PDF-urilor în ImoDeus.',503);
     const response=await fetch(scanner,{method:'POST',redirect:'error',headers:{'Content-Type':'application/pdf',
       Authorization:'Bearer '+(process.env.COMMUNICATIONS_SCAN_TOKEN || '')},body:bytes,signal:AbortSignal.timeout(20000)});
     const verdict=response.ok ? await response.json() : null;
     if(verdict?.safe!==true || verdict.infected===true) throw new CommunicationError('PDF-ul nu a trecut verificarea de siguranță.');
+    }
     await adminStorage.bucket().file(path(actor.agencyId,id)).save(bytes,{resumable:false,preconditionOpts:{ifGenerationMatch:0},
       metadata:{contentType:'application/pdf',contentDisposition:'attachment; filename="Contract-colaborare-draft.pdf"',cacheControl:'private, no-store'}});
     contractDraft={id,name:file.name.replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,120),uploadedBy:actor.uid,at:nowIso()};
@@ -61,6 +66,5 @@ export async function draftLink(agencyId:string,id:string) {
   }
   const file=adminStorage.bucket().file(path(agencyId,id));
   if(!(await file.exists())[0]) throw new CommunicationError('Draftul nu mai este disponibil.',409);
-  const [url]=await file.getSignedUrl({action:'read',version:'v4',expires:Date.now()+6*86400000});
-  return url;
+  return temporaryDownload(path(agencyId,id),6*86400000);
 }

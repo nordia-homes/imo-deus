@@ -3,6 +3,8 @@ import { validReminder, type FollowKind } from './prospecting/follow';
 import { planLink } from './prospecting/rlv';
 import { asksCollaboration, uploadMarker, contractMarker } from './prospecting/collaboration';
 import { draftLink } from './prospecting/drafts';
+import {effectiveLimit,monthId} from './prospecting/account';
+import {testTemplateName} from './prospecting/collaboration';
 import { checkDestination, favoriteRef } from './prospecting/isolation';
 import { reserveDispatch } from './prospecting/dispatch';
 import { ProviderRejected, sendWhatChimp, whatChimpTemplates } from './prospecting/whatchimp';
@@ -102,7 +104,7 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
   }
   const attachment = input.attachmentId ? await attachmentForSend(db, actor, conversation.id, input.attachmentId) : null;
   if (attachment && conversation.channel !== 'whatsapp' && input.text) throw new CommunicationError('Trimite textul și fișierul ca mesaje separate pe acest canal.');
-  if (conversation.channel !== 'whatsapp') return { amount: 0, currency: 'EUR', category, renderedText, rateId: 'meta-messaging', body: { recipient: { id: conversation.externalParticipantId }, message: attachment ? { attachment: { type: attachment.type === 'document' ? 'file' : attachment.type, payload: { url: attachment.url } } } : { text: input.text }, messaging_type: 'RESPONSE' } };
+  if (conversation.channel !== 'whatsapp') return { wc:false, amount: 0, currency: 'EUR', category, renderedText, rateId: 'meta-messaging', body: { recipient: { id: conversation.externalParticipantId }, message: attachment ? { attachment: { type: attachment.type === 'document' ? 'file' : attachment.type, payload: { url: attachment.url } } } : { text: input.text }, messaging_type: 'RESPONSE' } };
   // Rates are server-managed, versioned data. Never assume a free service window from stale code.
   const rate=await whatsappRate(db,category,conversation.externalParticipantId,connection.currency,inWindow,connection.provider);
 
@@ -111,7 +113,7 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
 
   const body = input.template ? { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: 'template', template: { name: input.template.name, language: { code: input.template.language }, ...(templateComponents.length ? { components: templateComponents } : {}) } } : { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: 'text', text: { body: input.text } };
   const mediaBody = attachment ? { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: attachment.type, [attachment.type]: { link: attachment.url, ...(input.text ? { caption: input.text } : {}), ...(attachment.type === 'document' ? { filename: attachment.name } : {}) } } : null;
-  return { amount: rate.amountMicros as number, currency: rate.currency as string, category, renderedText, rateId: rate.id as string, body: mediaBody || body };
+  return { wc:connection.provider==='whatchimp', amount: rate.amountMicros as number, currency: rate.currency as string, category, renderedText, rateId: rate.id as string, body: mediaBody || body };
 }
 export type Workflow = { follow?:FollowKind; notice?:string; documentVersion?:number; renew?:boolean; contractId?:string; listingId: string; revision: string; replyId?: string; version?: number; approved?: boolean };
 export async function queueMessage(db: Firestore, actor: Actor, id: string, body: unknown, preview = false, workflow?: Workflow) {
@@ -146,12 +148,13 @@ export async function queueMessage(db: Firestore, actor: Actor, id: string, body
   const jobId = stableId(actor.agencyId, input.requestId);
   const job = db.collection('communicationOutboundJobs').doc(jobId);
   const conversationRef = agencyCollection(db, actor.agencyId, 'conversations').doc(id);
-  const budgetRef = agencyCollection(db, actor.agencyId, 'communicationBudgets').doc(`${nowIso().slice(0, 7)}-${estimate.currency}`);
+  const budgetRef = agencyCollection(db, actor.agencyId, 'communicationBudgets').doc(estimate.wc?monthId():`${nowIso().slice(0, 7)}-${estimate.currency}`);
   // Legacy lookup is read-only; the ledger is reread under the transaction lock.
   const historicalShare = input.matchingSelection ? await previousPropertyShare(db, actor.agencyId, input.matchingSelection.contactId, input.matchingSelection.propertyId) : null;
   const queued = await db.runTransaction(async tx => {
     await assertAutomationFence(db, tx, actor);
     const [existing, fresh, budget] = await Promise.all([tx.get(job), tx.get(conversationRef), tx.get(budgetRef)]);
+    const cap=estimate.wc?effectiveLimit((await tx.get(db.collection('whatsappProspecting').doc(actor.agencyId))).data(),budget.data(),estimate.currency):budget.get('limitMicros')||0;
     if (existing.exists) {
       if (existing.data()?.conversationId !== id || !isDeepStrictEqual(existing.data()?.input, input)) throw new CommunicationError('Cheia de trimitere a fost deja utilizată pentru alt mesaj.', 409);
       return { messageId: jobId, status: existing.data()!.status };
@@ -199,8 +202,8 @@ export async function queueMessage(db: Firestore, actor: Actor, id: string, body
     }
     const currentBinding = await bindViewingConfirmation(db, actor.agencyId, { ...fresh.data(), id }, input.viewingConfirmation, tx);
     if (JSON.stringify(currentBinding) !== JSON.stringify(binding)) throw new CommunicationError('Programarea s-a schimbat înaintea trimiterii.', 409);
-    if (estimate.amount > 0) tx.set(budgetRef, { currency: estimate.currency, limitMicros: budget.data()?.limitMicros || 0, spentMicros: budget.data()?.spentMicros || 0,
-      reservedMicros: budgetReservation(budget.data()?.limitMicros || 0, budget.data()?.spentMicros || 0, budget.data()?.reservedMicros || 0, estimate.amount) }, { merge: true });
+    if (estimate.amount > 0) tx.set(budgetRef, { currency: estimate.currency, limitMicros: cap, spentMicros: budget.data()?.spentMicros || 0,
+      reservedMicros: budgetReservation(cap, budget.data()?.spentMicros || 0, budget.data()?.reservedMicros || 0, estimate.amount) }, { merge: true });
     const message: Message = { id: jobId, agencyId: actor.agencyId, conversationId: id, externalId: null, direction: 'sent', origin: 'imodeus', text: input.template ? estimate.renderedText || `[${input.template.name}] ${input.template.parameters.join(' · ')}` : input.text, createdAt: nowIso(), authorId: actor.uid, status: 'queued', attachments: [] };
     if (input.attachmentId && attachment) message.attachments = [{ localId: input.attachmentId, name: attachment.name, type: attachment.mime }];
     tx.create(conversationRef.collection('messages').doc(jobId), { ...message, ...(binding ? { viewingConfirmation: binding } : {}) });
@@ -252,10 +255,11 @@ export async function retryOutboundMessage(db: Firestore, actor: Actor, conversa
   await settleBudget(db, messageId);
   const conversationRef = agencyCollection(db, actor.agencyId, 'conversations').doc(conversationId);
   const messageRef = conversationRef.collection('messages').doc(messageId);
-  const budgetRef = agencyCollection(db, actor.agencyId, 'communicationBudgets').doc(nowIso().slice(0, 7) + '-' + estimate.currency);
+  const budgetRef = agencyCollection(db, actor.agencyId, 'communicationBudgets').doc(estimate.wc?monthId():nowIso().slice(0, 7) + '-' + estimate.currency);
   return db.runTransaction(async tx => {
     await assertAutomationFence(db, tx, actor);
     const [profile, freshJob, freshMessage, freshConversation, budget] = await Promise.all([tx.get(db.collection('users').doc(actor.uid)), tx.get(jobRef), tx.get(messageRef), tx.get(conversationRef), tx.get(budgetRef)]);
+    const cap=estimate.wc?effectiveLimit((await tx.get(db.collection('whatsappProspecting').doc(actor.agencyId))).data(),budget.data(),estimate.currency):budget.get('limitMicros')||0;
     const current = freshJob.data(), message = freshMessage.data();
     if (profile.data()?.agencyId !== actor.agencyId || profile.data()?.role !== actor.role || !['agent', 'admin'].includes(actor.role || '') || !freshConversation.exists || !canReadConversation(actor, freshConversation.data() as Conversation)) throw new CommunicationError('Acces revocat.', 403);
     if (!current || current.agencyId !== actor.agencyId || current.conversationId !== conversationId) throw new CommunicationError('Mesaj invalid.', 409);
@@ -272,7 +276,7 @@ export async function retryOutboundMessage(db: Firestore, actor: Actor, conversa
     const binding = await bindViewingConfirmation(db, actor.agencyId, recipient, input.viewingConfirmation, tx);
     if (JSON.stringify(binding) !== JSON.stringify(job.viewingConfirmation || null)) throw new CommunicationError('Programarea s-a schimbat.', 409);
     assertViewingTemplate(binding, estimate.renderedText, Boolean(input.template));
-    if (estimate.amount > 0) tx.set(budgetRef, { currency: estimate.currency, limitMicros: budget.data()?.limitMicros || 0, spentMicros: budget.data()?.spentMicros || 0, reservedMicros: budgetReservation(budget.data()?.limitMicros || 0, budget.data()?.spentMicros || 0, budget.data()?.reservedMicros || 0, estimate.amount) }, { merge: true });
+    if (estimate.amount > 0) tx.set(budgetRef, { currency: estimate.currency, limitMicros: cap, spentMicros: budget.data()?.spentMicros || 0, reservedMicros: budgetReservation(cap, budget.data()?.spentMicros || 0, budget.data()?.reservedMicros || 0, estimate.amount) }, { merge: true });
     tx.create(jobRef.collection('retryHistory').doc(failureId), { actorId: actor.uid, failureId, failedAt: current.failedAt || null, retriedAt: nowIso() });
     tx.update(jobRef, { status: 'queued', uid: actor.uid, retrySendApproval: sendApproval, estimate: { amount: estimate.amount, currency: estimate.currency, rateId: estimate.rateId }, budgetId: budgetRef.id, budgetSettled: false, reservationReleased: false, settledAmountMicros: 0, lastRetryFailureId: failureId, failureId: FieldValue.delete(), failureStage: FieldValue.delete(), failedAt: FieldValue.delete(), error: FieldValue.delete(), leaseUntil: FieldValue.delete(), retriedAt: nowIso() });
     tx.update(messageRef, { status: 'queued', failedAt: FieldValue.delete(), error: FieldValue.delete(), retriedAt: nowIso() });
@@ -388,6 +392,11 @@ export async function drainOutbound(db: Firestore) {
       if (job.input.sendApproval !== undefined || job.input.expectedRecipientRevision !== undefined) assertSendApproval(job.input.sendApproval, estimate);
       if (estimate.currency !== job.estimate.currency || estimate.amount > job.estimate.amount) throw new CommunicationError('Tariful s-a modificat. Pregătește din nou trimiterea.');
       const { connection, token } = await connectionToken(db, actor, job.connectionId, 'send');
+      if(connection.provider==='whatchimp'){
+        if(estimate.currency!=='EUR'||job.budgetId!==monthId())throw new CommunicationError('Luna sau moneda bugetului s-a schimbat. Reverifică mesajul.',409);
+        if(job.input.template?.name===testTemplateName&&!conversation.ownerListingId?.startsWith('wc-test-'))
+          throw new CommunicationError('Șablonul de test nu poate fi trimis proprietarilor.',403);
+      }
       const latestConversation = await getConversation(db, actor, job.conversationId);
       assertRecipientRevision(latestConversation, job.recipientRevision);
       await assertPersonalRecipient(db, actor, latestConversation, job.input.personalRecipient);

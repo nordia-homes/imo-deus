@@ -4,8 +4,9 @@ import { z } from 'zod';
 export const hourlyLimit = z.number().int().min(1).max(10);
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const portal = z.enum(['olx', 'publi24', 'imoradar24']);
-export const fields = ['title', 'location', 'price', 'area', 'link', 'name'] as const;
+export const fields = ['title', 'location', 'price', 'area', 'link'] as const;
 export const settingsSchema = z.object({
+  agencyName:z.string().trim().min(1).max(80).regex(/^[\p{L}\p{N} .&'-]+$/u).default('Nordia Homes'),
   paused: z.boolean().default(true),
   collect: z.boolean().default(false),
   send: z.boolean().default(false),

@@ -1,6 +1,22 @@
 # Prospectare WhatsApp prin WhatChimp în ImoDeus
 
-Plan de implementare revizuit după audit · 15 decembrie 2026
+Configurarea Nordia Homes · 16 decembrie 2026
+
+## Configurare pentru agent
+
+În **Proprietari → Prospectare WhatsApp → Setări**, verifică numele agenției, moneda EUR, comisionul de 2%, plafonul lunar de cel mult 150 € și opțiunile de încărcare privată și OCR. Apasă **Salvează contul și plafonul**. Plafonul se aplică mesajelor WhatChimp din ImoDeus, inclusiv testelor, răspunsurilor și reîncercărilor. Rezervările și consumul sunt comune tuturor agenților. Luna se schimbă la miezul nopții în București. Costul este calculat la tarifele de listă, iar abonamentele, TVA, alte aplicații și infrastructura sunt separate. Alte monede rămân blocate pentru acest plafon în euro.
+
+1. Introdu cheia în câmpul privat, apasă **Identifică numerele**, selectează expeditorul și apasă **Verifică și conectează**. Dacă identificatorul numărului lipsește din răspuns, administratorul îl poate verifica manual. Un alt agent nu poate înlocui conexiunea existentă.
+2. Copiază imediat ambele adrese secrete în [Bot Manager](https://app.whatchimp.com/whatsapp/bot/manager) → Configuration → Webhook URL. Folosește adresa Incoming pentru primire și Outgoing pentru trimitere. Oprește răspunsurile paralele. Reconectarea invalidează adresele anterioare.
+3. În **Șabloane WhatsApp**, copiază separat identificatorul și textul pentru fiecare șablon. Creează-le în WhatChimp → Message Templates, Marketing, română, numai corp de text. După aprobarea furnizorului, sincronizează și apasă **Actualizează starea șabloanelor**. Selectează doar versiunile aprobate și salvează contul. Cele cinci texte sunt generate din [definițiile aplicației](../src/lib/communications/prospecting/collaboration.ts) și nu au variabile pentru identificarea proprietarului.
+4. Folosește `nordia_test_colaborare_ro` exclusiv în proba izolată. Restul sunt `nordia_colaborare_ro`, `nordia_revenire_ro`, `nordia_releveu_ro` și `nordia_reluare_ro`. În conversația activă Jarvis poate răspunde în text liber și trimite un link temporar către draft după acceptarea colaborării.
+5. În **Instrucțiuni Jarvis** încarcă un PDF fără date personale pentru utilizarea ulterioară cu proprietarii. Pentru test, aplicația folosește automat [draftul fictiv](../public/whatchimp-test-draft.pdf).
+6. În **Test izolat**, alege un mobil propriu fără istoric, verifică numărul și textul, apasă **Verifică fără expediere** și apoi **Pregătește testul în pauză**. Conectarea, salvarea și pregătirea nu autorizează expedierea. Permisul serverului se acordă separat, doar pentru sesiunea respectivă, după confirmarea expresă. Activarea pentru proprietari reali este o operațiune administrativă distinctă.
+7. După autorizarea testului, verifică ambele sensuri în diagnostic. Răspunde printr-o întrebare despre comision, acceptă explicit colaborarea și încarcă [RLV-ul fictiv](../public/whatchimp-test-rlv.pdf) prin linkul securizat. Planurile incerte merg la agent. Folosește numai fișiere fictive în test. La final oprește și închide testul.
+
+## Referință tehnică și istoric
+
+Secțiunile de mai jos descriu și etapele anterioare. Pentru configurarea curentă folosește pașii de mai sus.
 
 Un administrator configurează ce proprietăți caută agenția, când poate contacta proprietarii și ce buget poate consuma. Prima automatizare selectează 2–3 proprietăți pe oră din „Proprietari” și urmărește obținerea telefonului. Agentul 2 trimite prin WhatChimp o invitație la colaborare pentru vânzare. Jarvis gestionează comunicarea din Inbox până la o decizie clară. După acceptare trimite draftul, explică termenii și cere releveul. Semnarea are loc la prima vizionare cu un client prezentat de agenție. Jarvis nu programează întâlniri. Contractele fizice ale agenției rămân în arhiva companiei. [Conversația de referință](https://chatgpt.com/share/6b212d7f-7b20-83eb-8f11-742784fd0484)
 
@@ -15,10 +31,8 @@ Pagina este în **Prospectare WhatsApp**. La prima configurare, automatizările 
 Testul folosește WhatsApp real și poate genera costuri. Pregătirea salvează testul în pauză. Doar administratorul care l-a pregătit îl poate porni. Invitația de test și mesajele ulterioare trec prin coada obișnuită, cu verificarea bugetului și a retragerilor. ImoDeus blochează toate celelalte destinații WhatChimp ale agenției. Alte integrări, aplicația WhatsApp și automatizările definite direct în WhatChimp au comenzi separate.
 
 1. Publică aplicația, regulile și indecșii Firestore. Verifică `communicationsMinuteTick`, `COMMUNICATIONS_WORKER_SECRET`, `COMMUNICATIONS_APP_BASE_URL` în Functions, `APP_BASE_URL` HTTPS, `META_TOKEN_ENCRYPTION_KEY` și `OPENAI_API_KEY` în aplicație. Confirmă tarifele de marketing și serviciu pentru România în moneda expeditorului și plafonul lunar în WhatsApp Studio. Nu folosi tarife simulate în producție.
-2. În **Proprietari → Prospectare WhatsApp → Setări → Conectare WhatChimp** introdu Phone Number ID, WhatsApp Bot ID, numele, moneda și cheia API. Conectarea blochează expedierile. Adresa secretă apare o singură dată. În [Bot Manager → Configuration → Webhook URL](https://help.whatchimp.com/docs/webhooks/webhook-for-incoming-and-outgoing-messages) configurează ambele sensuri și oprește răspunsurile automate paralele. Reconectarea schimbă adresa.
-3. Pregătește în [WhatChimp](https://help.whatchimp.com/docs/whatchimp-apis/send-template-message-via-whatchimp-api) o invitație de marketing aprobată, fără variabile sau cu titlul în `{{1}}`. Exemplu în română pentru un șablon destinat exclusiv probei
-
-   > Bună ziua! Sunt Jarvis, asistentul virtual al agenției [NUME]. Acesta este un test pentru anunțul „{{1}}”. Nu solicităm exclusivitate. Sunteți de acord să colaborăm pentru vânzarea acestei proprietăți?
+2. Urmează configurarea contului și a celor două webhookuri din secțiunea pentru agent.
+3. Selectează șablonul demonstrativ aprobat în WhatChimp.
 
 4. În **Test izolat WhatChimp**, selectează expeditorul, șablonul și un mobil românesc controlat, diferit de expeditor și fără istoric sau acord anterior în ImoDeus. Pentru a testa întreaga conversație fără aprobări alege **Automat**. Implicit, modul asistat cere aprobarea răspunsurilor. Agentul 1 și revenirile sunt oprite. Invitația se trimite în ambele moduri după pornire.
 5. Apasă **Verifică fără expediere**. Rezolvă blocajele. Verificarea confirmă disponibilitatea configurației și citește șablonul fără să trimită mesaje. Recepția și livrarea se confirmă după prima probă. Verifică previzualizarea, repetă numărul și confirmă acordul pentru test și configurarea webhookurilor. Apasă **Pregătește testul în pauză**, apoi **Pornește testul** doar când poți răspunde pe telefon.
@@ -29,9 +43,9 @@ Testul folosește WhatsApp real și poate genera costuri. Pregătirea salvează 
 ### Activarea pentru proprietari reali după pilot
 
 1. Publică aplicația, regulile și indecșii Firestore. Verifică workerul de comunicații programat la minut, cheia de criptare a conexiunilor și tarifele WhatsApp în moneda expeditorului. Pentru Jarvis verifică și cheia API OpenAI. Folosește o agenție de test cu numere controlate.
-2. În **Setări → Conectare WhatChimp** introdu Phone Number ID, WhatsApp Bot ID, moneda și cheia API. Copiază adresa secretă generată în configurația webhookului WhatChimp. Reconectarea schimbă adresa. Nu reconecta un număr deja verificat în pilot. Verifică în WhatsApp Studio recepția și bugetul lunar.
+2. Folosește conexiunea deja verificată și confirmă moneda și plafonul lunar în pagina de prospectare. Nu reconecta inutil numărul.
 3. Cu expedierea oprită, simulează selecția. Verifică sursele, filtrele, accesul OLX, telefonul, acordul și atribuirea. Salvează și pornește numai Agentul 1. Pentru șabloane, folosește un mesaj de marketing aprobat cu parametri poziționali în corp. Verifică în cont limba, textele, butoanele și formatul evenimentelor.
-4. Configurează scannerul dedicat `COMMUNICATIONS_SCAN_URL` și autentificarea `COMMUNICATIONS_SCAN_TOKEN`, accesul la stocarea privată și semnarea linkurilor. În „Instrucțiuni Jarvis”, încarcă un PDF de maximum 10 MB. Verifică separat draftul personal și cel al agenției. Selectează „Vânzare”, configurează Agentul 2 și testează Jarvis asistat, apoi automat pe numere controlate. Verifică programul București, limita agenției, limita agentului și plafonul zilnic. Oprirea generală suspendă automatizările. Primirea și procesarea retragerilor continuă. Nu relansa manual un mesaj cu rezultat incert înainte de verificarea în contul furnizorului.
+4. Verifică indicatorul de stare al scannerului ImoDeus și rezultatul probei automate cu documentele fictive.
 5. Înainte de activare verifică inclusiv retragerea acordului, ecourile din Live Chat, refuzurile, bugetul și coincidența dintre numărul destinatarului și anunț. Reconcilierea este bazată pe istoricul autentificat și ID-ul furnizorului. O trimitere fără ID confirmat necesită verificare umană.
 
 ### Limitele versiunii curente
@@ -46,9 +60,9 @@ Selecția analizează cel mult 300 de anunțuri recente la o rulare. Filtrele li
 
 **Reveniri.** Administratorul poate alege zero, una sau două reveniri automate pe conversație. Valoarea inițială este zero. Intervalele propuse sunt 48 de ore pentru invitație, 72 de ore pentru indecizie și 24 de ore pentru RLV. Un termen identificat în mesaj are prioritate, în programul agenției. Dacă fereastra pentru text liber a expirat, se poate trimite doar șablonul aprobat și selectat pentru acel scop, fără variabile și în limba invitației. Verifică textele sugerate în „Reveniri automate și verificarea RLV”. Nu activa și un bot WhatChimp care răspunde în paralel. Oprit, exclus, preluat, refuz, document în curs de procesare și stări finale de RLV suspendă revenirile corespunzătoare.
 
-**Documente.** Opțiunile de încărcare privată și OCR sunt inițial oprite. Pentru a le porni sunt necesare următoarele resurse.
+**Documente.** Pentru un cont nou, încărcarea privată și analiza locală sunt propuse implicit. Documentele sunt verificate prin serviciul ClamAV autentificat al ImoDeus. OCR rulează pe server și folosește limba română. Când semnarea prin Storage nu este disponibilă, ImoDeus folosește un link temporar criptat pentru un singur document, cu secretul în fragmentul URL.
 
-- Un serviciu ClamAV cu semnături actualizate care ascultă exclusiv pe interfața locală, portul 3310, cu suport PING și INSTREAM pentru fișiere de 10 MB. ImoDeus verifică disponibilitatea la activare. Instalarea bibliotecilor JavaScript nu instalează serviciul ClamAV. Pe un mediu fără suport pentru acest serviciu, păstrează încărcarea privată oprită și verifică documentele direct la furnizor.
+- Configurarea folosește `SALES_DOCUMENT_SCAN_URL` și `SALES_DOCUMENT_SCAN_TOKEN`. Niciun document fără verdict explicit de siguranță nu este stocat. În instalații fără serviciul intern se poate folosi un daemon local pentru RLV.
 - Domeniu HTTPS în `APP_BASE_URL`, stocare privată, permisiuni de semnare și cheia de criptare a comunicațiilor. Linkul de încărcare este valabil șase zile, este legat de proprietate, telefon, responsabil și conversație și acceptă PDF, PNG sau JPEG. Se validează din nou eligibilitatea la salvare. Un fișier identic nu se adaugă de două ori. Accesul agentului la fișiere folosește un link temporar de cinci minute.
 - Opțional, `WHATCHIMP_MEDIA_ORIGIN` poate fi originea HTTPS exactă, fără cale sau slash final, a unui subdomeniu WhatChimp verificat în pilot. Funcționează numai cu URL-uri media structurate, accesibile fără a transmite chei sau a urma redirecționări. În lipsa unei surse verificate, folosește pagina privată de încărcare. Nu prelua linkuri arbitrare din chat.
 - Pentru analiză locală, pachetul de execuție trebuie să includă pdfjs, canvas, Tesseract.js, nucleul WASM și datele pentru limba română. Verificarea urmărește textul planului, cote, încăperi, margini, niveluri cunoscute și linii de desen. Nu reprezintă o certificare cadastrală. Cazurile incerte sau documentele cu peste șase pagini ajung la verificare. O confirmare manuală fără fișier stocat necesită o referință externă.

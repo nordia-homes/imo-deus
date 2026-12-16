@@ -1,3 +1,4 @@
+import {temporaryDownload} from './document-access';
 import {scanPlan} from './plan-scanner';
 import type {DocumentData,DocumentReference,Firestore,Transaction} from 'firebase-admin/firestore';
 import {createHash} from 'node:crypto';
@@ -143,7 +144,7 @@ export async function savePlan(db:Firestore,b:Binding,bytes:Buffer,source='link'
 export async function viewPlan(item:DocumentReference,agencyId:string,id:string){
   if(!/^[a-f0-9]{64}$/.test(id) || !(await item.collection('documents').doc(id).get()).exists)
     throw new CommunicationError('Document indisponibil.',404);
-  const [url]=await adminStorage.bucket().file(filePath(agencyId,id)).getSignedUrl({action:'read',version:'v4',expires:Date.now()+300000});
+  const url=await temporaryDownload(filePath(agencyId,id),300000);
   return {url};
 }
 

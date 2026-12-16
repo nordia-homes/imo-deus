@@ -15,6 +15,7 @@
     "src/app/api/communications/**/*.ts",
     "src/app/api/communications-worker/**/*.ts",
     "src/app/releveu/**/*.tsx",
+    "src/app/document-whatchimp/**/*.tsx",
     "src/app/api/webhooks/**/*.ts",
     "src/app/auth/communications/**/*.ts",
     "src/app/(dashboard)/marketing/facebook-instagram/**/*.tsx",

@@ -3,6 +3,7 @@ import { adminDb } from '@/firebase/admin';
 import { secretMatches, stableId } from '@/lib/communications/crypto';
 import { isExternalSocialEcho, normalizeWebhookSafely } from '@/lib/communications/normalize';
 import { agencyCollection, ingestMessage, migrateStoria, nowIso } from '@/lib/communications/server';
+import { documentSelfCheck } from '@/lib/communications/prospecting/self-check';
 import { drainProspecting } from '@/lib/communications/prospecting/worker';
 import { drainOutbound } from '@/lib/communications/outbound';
 import { drainViewingReplies } from '@/lib/communications/viewing-confirmation';
@@ -114,6 +115,7 @@ export async function POST(request: NextRequest) {
   catch { stageErrors.push({error:'Prospectare WhatsApp indisponibilă.'}); }
   const results = await Promise.allSettled([drainOutbound(adminDb), drainSearch(adminDb), drainSocial(adminDb)]);
   results.push(...await Promise.allSettled([drainViewingReplies(adminDb)]));
+  await documentSelfCheck(adminDb).catch(()=>stageErrors.push({error:'Autotest documente WhatChimp indisponibil.'}));
   return NextResponse.json({ webhookEvents: rows.size, workers: [...stageErrors, ...results.map(r => r.status === 'fulfilled' ? { completed: r.value } : { error: r.reason instanceof Error ? r.reason.message : 'Worker failed' })] });
   } finally {
     await adminDb.runTransaction(async tx => { const snap = await tx.get(lease); if (snap.data()?.owner === owner) tx.delete(lease); });

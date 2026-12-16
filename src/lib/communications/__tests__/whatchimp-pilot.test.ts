@@ -69,7 +69,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('isolated WhatChimp pilot'
     await db.collection('communicationWorkerProgress').doc('prospecting').set({at:Date.now()});
     for(const category of ['marketing','service'])await db.collection('whatChimpRates').doc(category).set({category,prefix:'40',
       currency:'EUR',validFrom:'2020-01-01',validUntil:'2100-01-01',amountMicros:category==='marketing'?100:0});
-    const budget=agency.collection('communicationBudgets').doc(new Date().toISOString().slice(0,7)+'-EUR');
+    const budget=agency.collection('communicationBudgets').doc((await import('../prospecting/account')).monthId());
     const settings={mode:'automatic',connectionId:id,template:'hello',language:'ro',variables:['title'],collect:true,reminders:2};
     const request={phone,settings};
     expect((await post('checkTest',request)).ready).toBe(false);
