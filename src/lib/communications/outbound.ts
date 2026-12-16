@@ -427,7 +427,7 @@ export async function drainOutbound(db: Firestore) {
       if(connection.provider==='whatchimp' || job.gateId) await checkDestination(db,latestConversation,actor.uid,undefined,job.gateId||'');
       attempted = true;
       const response = connection.provider === 'whatchimp'
-        ? { message_id: await sendWhatChimp(connection, token, latestConversation.externalParticipantId, job.input) }
+        ? { message_id: await sendWhatChimp(connection, token, latestConversation.externalParticipantId, job.input,row.id) }
         : await graph(`/${connection.externalId}/messages`, token, { ...estimate.body, ...(connection.channel === 'whatsapp' ? { biz_opaque_callback_data: receiptCorrelation(row.id, connection.id) } : {}) });
       const externalId = response.messages?.[0]?.id || response.message_id;
       if (!externalId) throw new Error('Platforma nu a returnat identificatorul mesajului.');

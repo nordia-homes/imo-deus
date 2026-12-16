@@ -38,8 +38,8 @@ export async function pilotChecks(db:Firestore,actor:Actor,s:Settings,phone:stri
   if(actor.role!=='admin'&&conn.get('configuredBy')!==actor.uid)throw new CommunicationError('Conexiunea este gestionată de alt coleg.',403);
   const currency=conn.get('currency');
   const connected=conn.get('provider')==='whatchimp' && conn.get('status')==='connected' &&
-    conn.get('agencyId')===actor.agencyId && Boolean(conn.get('botId') && secret.get('webhookHash'));
-  add('Conexiune WhatChimp, Bot ID și adresă webhook generată',connected);
+    conn.get('agencyId')===actor.agencyId && Boolean(conn.get('botId') && (String(conn.get('externalId')).startsWith('ch_')?secret.get('signingSecret')&&secret.get('endpointId'):secret.get('webhookHash')));
+  add('Conexiune WhatChimp și webhook configurat',connected);
   add('Cheie de criptare disponibilă',Boolean(process.env.META_TOKEN_ENCRYPTION_KEY || process.env.TOKEN_ENCRYPTION_KEY));
   add('Adresă HTTPS pentru PDF-ul demonstrativ',/^https:\/\/[^/?#@\s]+\/?$/.test(process.env.APP_BASE_URL||''));
   add('Procesarea mesajelor a rulat în ultimele 5 minute',progress.get('at')>Date.now()-300000);

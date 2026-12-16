@@ -6,6 +6,7 @@ import { agencyCollection, ingestMessage, nowIso } from '../server';
 import { connectionToken } from '../meta';
 import { recordInboundOptOut } from '../optout';
 import {importProviderPlan} from './rlv';
+import {platform,platformKey,platformMessages} from './platform';
 import { whatChimp } from './whatchimp';
 
 export function messageTime(raw: string,zone='Europe/Bucharest') {
@@ -48,7 +49,9 @@ export async function syncWhatChimp(db: Firestore, agencyId: string, connectionI
   const recentAfter=new Date(Math.max(Date.parse(connection.updatedAt),Date.parse(since)-86400000)).toISOString();
   let complete=false;
   const messages: DocumentData[] = [];
-  for (let offset=1; offset<=4951; offset+=50) {
+  if(platformKey(token)){
+    messages.push(...await platformMessages(token,connection.externalId,phone,recentAfter));complete=true;
+  }else for (let offset=1; offset<=4951; offset+=50) {
     const result = await whatChimp(token,'get/conversation',{phone_number_id:connection.externalId,phone_number:phone,limit:'50',offset:String(offset)});
     if (!Array.isArray(result.message)) throw new Error('Istoric WhatChimp invalid.');
     const page = result.message.map((row:DocumentData)=>({...row,at:messageTime(row.conversation_time,zone)}));
@@ -76,7 +79,7 @@ export async function syncWhatChimp(db: Firestore, agencyId: string, connectionI
     if(inbound && live && attachments.length && config.get('settings.uploads') && before.get('prospectItemId')){
       const listingId=before.get('prospectItemId');
       await importProviderPlan(db,{agencyId,listingId,uid:before.get('assigneeId'),conversationId:ref.id,phone,expires:Date.now()+60000},
-        row.message_content,externalId).catch(async()=>{
+        row.message_content,externalId,platformKey(token)?token:undefined).catch(async()=>{
           await config.ref.collection('items').doc(listingId).update({mediaError:'Fișierul nu a putut fi preluat. Folosește linkul securizat.'});
         });
     }
@@ -105,6 +108,15 @@ export async function syncWhatChimp(db: Firestore, agencyId: string, connectionI
 
 export async function checkReceipt(db: Firestore, connection: Connection, phone:string, externalId:string) {
   const {token} = await connectionToken(db,connection,connection.id,'templates');
+  if(platformKey(token)){
+    if(!/^msg_[a-zA-Z0-9]+$/.test(externalId))return;
+    const m=await platform(token,'/messages/'+externalId);
+    if(m.id!==externalId||m.channel?.id!==connection.externalId||m.direction!=='outgoing')return;
+    const status=messageStatus(m.status);
+    if(status)await ingestMessage(db,connection,{channel:'whatsapp',accountId:connection.externalId,participantId:phone,
+      externalId,direction:'sent',text:'',createdAt:nowIso(),status,attachments:[]});
+    return;
+  }
   const result = await whatChimp(token,'get/message-status',{whatsapp_bot_id:connection.botId!,wa_message_id:externalId});
   const status = messageStatus(result.message?.message_status);
   if (status) await ingestMessage(db,connection,{channel:'whatsapp',accountId:connection.externalId,participantId:phone,

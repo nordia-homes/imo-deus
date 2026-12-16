@@ -3,7 +3,7 @@
 import { useState, useCallback, useEffect, type ReactNode } from 'react';
 import { MessageCircle, Settings2, RefreshCw, Pause, Play, ExternalLink, CheckCircle2 } from 'lucide-react';
 import type {BotChoice} from '@/lib/communications/prospecting/discovery';
-import { campaignTemplates,testTemplateName,asksCollaboration,invitation,terms,signing,requestRLV } from '@/lib/communications/prospecting/collaboration';
+import { testTemplateName,asksCollaboration,invitation,terms,signing,requestRLV } from '@/lib/communications/prospecting/collaboration';
 import {stage,validReminder,reminderCopy} from '@/lib/communications/prospecting/follow';
 import { practiceCases } from '@/lib/communications/prospecting/academy';
 import { useCommunications } from '@/components/communications/useCommunications';
@@ -31,9 +31,9 @@ type Data = {
   agencyDraft?:Draft;personalDraft?:Draft;
   uid:string; admin:boolean; configured:boolean; settings:Settings; limit:number; used:number; own:number; today:number;
   available:number; next:number; lastRun?:string; nextRun?:number; error?:string; version:string; cursor:string|null;
-  agents:{id:string;name:string}[]; connections:(Connection&{testWebhook?:string})[]; items:Row[];
+  agents:{id:string;name:string}[]; connections:(Connection&{endpointId?:string;testWebhook?:string})[]; items:Row[];
 };
-type Template = {name:string;language:string;bodyParameterCount:number;components:{type:string;text?:string}[];status:string;sendable:boolean;category:string};
+type Template = {providerId?:string;updatedAt?:string;editable?:boolean;name:string;language:string;bodyParameterCount:number;components:{type:string;text?:string}[];status:string;sendable:boolean;category:string};
 type Report = Awaited<ReturnType<typeof import('@/lib/communications/prospecting/report').report>>;
 type Run = (action:string,payload?:Record<string,unknown>)=>Promise<any>;
 const style='rounded-lg border bg-background px-3 py-2 text-sm min-w-0';
@@ -199,7 +199,7 @@ function Pilot({data,run,s,templates,update}:{data:Data;run:Run;s:Settings;templ
       </div>
       <Check title="Testează și încărcarea privată a RLV cu OCR (necesită ClamAV)" value={withPlan} onChange={v=>{display(undefined);enable(v);}}/>
       <p className={muted}>Pentru probă folosește un telefon fără istoric în ImoDeus. În WhatChimp, setează adresa secretă pentru mesajele primite și trimise și oprește răspunsurile automate paralele. Folosește doar documente fictive.</p>
-      {!selected||templates.length?null:<p role="status">Așteptăm un șablon de marketing aprobat. Exemplu pentru WhatChimp · {invitation}</p>}
+      {!selected||templates.length?null:<p role="status">Creează o invitație în editor și selecteaz-o după aprobarea Meta.</p>}
     </>}
     {active&&<p className="whitespace-pre-line rounded-lg bg-muted p-3 text-sm">{data.testPreview}</p>}
     <button className={btn} disabled={!active&&(!phone||!selected||!chosen)} onClick={check}>Verifică fără expediere</button>
@@ -223,15 +223,84 @@ function Pilot({data,run,s,templates,update}:{data:Data;run:Run;s:Settings;templ
   </section>;
 }
 
+type TemplateDraft={id?:string;savedAt?:string;providerId?:string;updatedAt?:string;name:string;body:string};
+const blank:TemplateDraft={name:'',body:''};
+function TemplateStudio({sender,all,reload,agency}:{sender?:Connection;all:Template[];reload:()=>void;agency:string}){
+  const api=useCommunications();
+  const [drafts,list]=useState<TemplateDraft[]>([]),[d,edit]=useState(blank);
+  const [busy,lock]=useState(false),[note,tell]=useState(''),[error,warn]=useState('');
+  const [dirty,change]=useState(false);
+  const call=useCallback((action:string,payload:object={})=>api('prospecting','POST',{action,...payload}),[api]);
+  const load=useCallback(async()=>list((await call('listTemplates')).drafts),[call]);
+  useEffect(()=>{void load().catch(e=>warn(message(e)));},[load]);
+  const modern=sender?.externalId.startsWith('ch_');
+  const body=d.body.trim(),valid=/^[a-z][a-z0-9_]{1,99}$/.test(d.name)&&!!body&&!/[{}]/.test(body);
+  const invitationReady=asksCollaboration(body);
+  const match=all.find(t=>t.name===d.name&&t.language==='ro');
+  const choose=(draft:TemplateDraft)=>{
+    if(dirty&&!window.confirm('Renunți la modificările nesalvate?'))return;
+    edit(draft);change(false);tell('');warn('');
+  };
+  const act=async(fn:()=>Promise<void>)=>{
+    lock(true);warn('');tell('');
+    try{await fn();}catch(e){warn(message(e));}finally{lock(false);}
+  };
+  const save=async()=>{
+    const result=await call('saveTemplateDraft',d);edit(result);change(false);
+    list(old=>[result,...old.filter(x=>x.id!==result.id)]);tell('Schiță salvată în ImoDeus.');
+    return result;
+  };
+  return <section className="space-y-4 rounded-xl border p-4 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-semibold">Șabloane WhatsApp</h3>
+      <div className="flex flex-wrap gap-2"><button disabled={busy} className={btn} onClick={()=>choose(blank)}>Șablon nou</button>
+      <button className={btn} disabled={busy||!sender} onClick={reload}>Sincronizează</button></div></div>
+    {!!drafts.length&&<div className="flex flex-wrap gap-2"><span className="self-center text-muted-foreground">Schițele mele</span>
+      {drafts.map(t=><button key={t.id} disabled={busy} className={btn+(d.id===t.id?' ring-2 ring-emerald-600':'')} onClick={()=>choose(t)}>{t.name||'Fără nume'}</button>)}</div>}
+    <fieldset disabled={busy} className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <div className="min-w-0 space-y-3">
+        <Label title="Nume intern · litere mici, cifre și _"><input className={style} maxLength={100} disabled={!!d.providerId} value={d.name} placeholder="ex. invitatie_colaborare" onChange={e=>{change(true);edit({...d,name:e.target.value});}}/></Label>
+        <Label title="Mesaj · Română · Marketing"><textarea className={style+' min-h-36 resize-y'} maxLength={1024} value={d.body} placeholder="Scrie mesajul fără nume de proprietar sau variabile." onChange={e=>{change(true);edit({...d,body:e.target.value});}}/></Label>
+        <div className="flex justify-between gap-3 text-xs text-muted-foreground"><span>{body&&(invitationReady?'Compatibil cu invitația Jarvis':validReminder('plan',body)?'Compatibil cu revenirea RLV':validReminder('reopen',body)?'Compatibil cu reluarea discuției':'Pentru invitație, încheie cu o singură întrebare, de exemplu „Putem colabora?”')}</span><span>{d.body.length}/1024</span></div>
+      </div>
+      <div className="min-w-0 overflow-hidden rounded-xl border bg-[#eee8df] text-slate-900">
+        <div className="bg-[#075e54] px-4 py-3 text-white"><strong>{agency}</strong><p className="text-xs opacity-85">Previzualizare WhatsApp</p></div>
+        <div className="m-4 max-w-[90%] whitespace-pre-wrap rounded-xl rounded-tl-none bg-white p-3 shadow-sm [overflow-wrap:anywhere]">{body||<span className="text-slate-500">Mesajul apare aici în timp ce scrii.</span>}</div>
+      </div>
+    </fieldset>
+    <div className="flex flex-wrap gap-2">
+      <button className={btn} disabled={busy||!body} onClick={()=>void act(save)}>Salvează schița</button>
+      <button className={btn} disabled={busy||!body} onClick={()=>choose({name:'',body})}>Duplică</button>
+      {d.id&&<button className={btn} disabled={busy} onClick={()=>{if(window.confirm('Ștergi doar schița din ImoDeus?'))void act(async()=>{await call('deleteTemplateDraft',d);list(old=>old.filter(x=>x.id!==d.id));edit(blank);change(false);tell('Schiță ștearsă.');});}}>Șterge schița</button>}
+      <button className={primary} disabled={busy||!valid||!modern||!!match&&!d.providerId||!!d.providerId&&(!match?.editable||match.providerId!==d.providerId||match.updatedAt!==d.updatedAt)} onClick={()=>{
+        if(!window.confirm(d.providerId?'Retrimiți textul la Meta? Șablonul nu va putea fi folosit în perioada de verificare.':'Trimiți acest șablon la Meta prin WhatChimp pentru aprobare? Nu se trimite niciun mesaj.'))return;
+        void act(async()=>{const draft=await save();const r=await call('submitTemplate',{...draft,connectionId:sender?.id});tell('WhatChimp a preluat șablonul · '+r.status+'. Sincronizează pentru actualizări.');reload();});
+      }}>{d.providerId?'Retrimite la aprobare':'Trimite la aprobare'}</button>
+    </div>
+    {!modern?<p className={muted}>Poți salva schițe acum. Pentru aprobare, conectează numărul din noua platformă WhatChimp.</p>:match&&!d.providerId?<p>Acest nume există deja. Alege „Editează” din lista de mai jos sau schimbă numele.</p>:null}
+    {body&&!valid&&<p className={muted}>Alege un nume de 2–100 de caractere, începând cu o literă mică. Mesajul trebuie să fie fără variabile.</p>}
+    {error&&<p role="alert" className="text-red-600">{error}</p>}{(busy||note)&&<p role="status">{busy?'Se procesează…':note}</p>}
+    {all.map(t=>{const text=t.components.find(c=>c.type==='BODY')?.text||'';
+      return <article key={t.providerId||t.name+t.language} className="space-y-2 border-t pt-3">
+        <div className="flex flex-wrap justify-between gap-2"><strong>{t.name} · {t.language}</strong><span>{t.status}</span></div><p className="whitespace-pre-wrap break-words">{text}</p>
+        <div className="flex gap-2">{t.editable&&<button disabled={busy} className={btn} onClick={()=>choose({name:t.name,body:text,providerId:t.providerId,updatedAt:t.updatedAt})}>Editează</button>}
+        <button disabled={busy} className={btn} onClick={()=>choose({name:'',body:text})}>Copiază în editor</button></div>
+      </article>;})}
+  </section>;
+}
+
 function AccountPanel({data,s,run,update,version,saved,all,reload}:{data:Data;s:Settings;run:Run;update:(patch:Partial<Settings>)=>void;version:string;saved:(v:string)=>void;all:Template[];reload:()=>void}){
   const [bots,setBots]=useState<BotChoice[]>([]),[index,pick]=useState(0),[manual,setManual]=useState(false);
   const a=data.account;
   const [currency,setCurrency]=useState(data.connections.find(c=>c.id===s.connectionId)?.currency||a.currency);
-  const [monthly,setMonthly]=useState(String(a.monthly)),[webhook,setWebhook]=useState(''),[copied,mark]=useState('');
+  const [monthly,setMonthly]=useState(String(a.monthly)),[webhook,setWebhook]=useState('');
+  const [feedback,inform]=useState(''),[connecting,pending]=useState(false);
   const selected=bots[index];
   const sender=data.connections.find(c=>c.id===s.connectionId&&c.provider==='whatchimp');
-  const onCopy=async(value:string)=>{try{await navigator.clipboard.writeText(value);mark(value);}catch{mark('manual');}};
-  const templates=campaignTemplates(s.agencyName);
+  const modern=sender?.externalId.startsWith('ch_');
+  const connectAction=async(action:string,payload:Record<string,unknown>)=>{
+    pending(true);inform('');
+    try{return await run(action,payload);}catch(e){inform(message(e));}finally{pending(false);}
+  };
   const invitationChoices=all.filter(t=>t.status==='APPROVED'&&t.category==='MARKETING'&&t.sendable&&!t.bodyParameterCount&&t.name!==testTemplateName&&asksCollaboration(t.components.find(c=>c.type==='BODY')?.text||''));
   const settings={...s,currency,monthly:Number(monthly)};
   const expired=!a.until||Date.parse(a.until)<=Date.now();
@@ -255,30 +324,34 @@ function AccountPanel({data,s,run,update,version,saved,all,reload}:{data:Data;s:
       <form className="space-y-3 rounded-xl border p-4" onSubmit={async e=>{
         e.preventDefault();const form=e.currentTarget,fields=new FormData(form);const token=String(fields.get('token')||'').trim();
         if(!manual&&!selected){
-          const result=await run('discover',{token});
-          if(result){setBots(result.bots);pick(0);if(result.bots[0]?.currency)setCurrency(result.bots[0].currency);}
+          const result=await connectAction('discover',{token});
+          if(result){inform('Număr identificat. Confirmă selecția cu „Verifică și conectează”.');setBots(result.bots);pick(0);if(result.bots[0]?.currency)setCurrency(result.bots[0].currency);}
           return;
         }
-        if(sender&&!window.confirm('Reconectarea schimbă adresa secretă. Va trebui actualizată în WhatChimp. Continui?'))return;
-        const result=await run('connect',{token,name:s.agencyName,phoneId:(!manual&&selected?.phoneId)||fields.get('phoneId'),botId:manual?fields.get('botId'):selected?.botId,currency,discovered:!manual});
+        if(sender&&!window.confirm(modern?'Reconectezi expeditorul? Expedierile rămân blocate.':'Reconectarea schimbă adresa secretă. Va trebui actualizată în WhatChimp. Continui?'))return;
+        const result=await connectAction('connect',{token,name:s.agencyName,phoneId:(!manual&&selected?.phoneId)||fields.get('phoneId'),botId:manual?fields.get('botId'):selected?.botId,currency,discovered:!manual});
         if(result){
           form.reset();setBots([]);pick(0);saved(result.version);
-          setWebhook(location.origin+'/api/webhooks/whatchimp?connection='+result.id+'&key='+result.webhook);
-          update({connectionId:result.id,template:'',variables:[],inviteReminder:'',planReminder:'',reopenTemplate:''});reload();
+          inform(result.modern?(result.hookReady?'Conexiune verificată. Webhook configurat.':'Număr conectat. Reîncearcă configurarea webhookului.'):'Număr conectat. Configurează adresele de mai jos.');
+          setWebhook(result.modern?'':location.origin+'/api/webhooks/whatchimp?connection='+result.id+'&key='+result.webhook);
+          update(sender?.id===result.id?{connectionId:result.id}:{connectionId:result.id,template:'',variables:[],inviteReminder:'',planReminder:'',reopenTemplate:''});reload();
         }
       }}>
         <h3 className="font-semibold">{sender?'Expeditor conectat · '+sender.name:'Conectare WhatChimp'}</h3>
         <Label title="Cheie API WhatChimp"><input className={style} name="token" autoComplete="off" type="password" minLength={8} required onChange={()=>{setBots([]);pick(0);}}/></Label>
         {!manual&&selected&&<Label title="Număr WhatsApp verificat"><select className={style} value={index} onChange={e=>{const i=Number(e.target.value);pick(i);if(bots[i].currency)setCurrency(bots[i].currency);}}>
-          {bots.map((b,i)=><option key={b.botId+'-'+b.phoneId} value={i}>{b.display||b.phoneId||'Număr neafișat'} · Bot {b.botId}</option>)}</select></Label>}
-        {data.admin&&<Check title="Introducere manuală de rezervă" value={manual} onChange={setManual}/>}
+          {bots.map((b,i)=><option key={b.botId+'-'+b.phoneId} value={i}>{b.display||b.phoneId||'Număr neafișat'}{!b.phoneId.startsWith('ch_')&&' · Bot '+b.botId}</option>)}</select></Label>}
+        {data.admin&&!selected?.phoneId.startsWith('ch_')&&<Check title="Cont vechi · introducere manuală" value={manual} onChange={setManual}/>}
         {manual&&<Label title="WhatsApp Bot ID"><input className={style} name="botId" required inputMode="numeric"/></Label>}
         {(manual||selected&&!selected.phoneId)&&<Label title="Phone Number ID lipsă în răspunsul furnizorului"><input className={style} name="phoneId" required inputMode="numeric"/></Label>}
         {selected&&!selected.phoneId&&!data.admin&&<p role="alert">Administratorul trebuie să confirme identificatorul lipsă.</p>}
-        <div><button className={primary} disabled={Boolean(selected&&!selected.phoneId&&!data.admin)||!s.agencyName.trim()}>{manual||selected?'Verifică și conectează':'Identifică numerele'}</button></div>
-        <p className={muted}>Cheia se folosește doar pe server. La reconectare, adresele webhook se schimbă. Copiază-le acum și păstrează-le confidențiale.</p>
+        <div><button className={primary} disabled={connecting||Boolean(selected&&!selected.phoneId&&!data.admin)||!s.agencyName.trim()}>{manual||selected?'Verifică și conectează':'Identifică numerele'}</button></div>
+        {(connecting||feedback)&&<p className="rounded-lg bg-muted p-3 text-sm" role="status">{connecting?'Se verifică legătura cu WhatChimp…':feedback}</p>}
+        <p className={muted}>Cheia se preia din WhatChimp → Settings → Integrations → API keys. Pentru un cont nou, selectează numărul fără Bot ID.</p>
+        {modern&&<div className="flex flex-wrap items-center gap-3"><span>{sender?.endpointId?'Webhook semnat configurat':'Configurarea webhookului este incompletă'}</span><button type="button" className={btn} disabled={connecting} onClick={async()=>{if(await connectAction('provisionHook',{connectionId:sender?.id}))inform('Webhook verificat.');}}>Verifică și configurează webhookul</button></div>}
+        {webhook&&<p className={muted}>Cheia se folosește doar pe server. La reconectare, adresele webhook se schimbă. Copiază-le acum și păstrează-le confidențiale.</p>}
         {webhook&&(['incoming','outgoing'] as const).map(d=><Label key={d} title={d==='incoming'?'Incoming · adresa secretă pentru primire':'Outgoing · adresa secretă pentru trimitere'}><input className={style} readOnly value={webhook+'&direction='+d} onFocus={e=>e.target.select()}/></Label>)}
-        <p className={muted}>În WhatChimp → Bot Manager → Configuration → Webhook URL activează mesajele primite și trimise. Oprește răspunsurile automate paralele.</p>
+        {webhook&&<p className={muted}>În WhatChimp → Bot Manager → Configuration → Webhook URL activează mesajele primite și trimise. Oprește răspunsurile automate paralele.</p>}
       </form>
       <div className="grid gap-2 text-sm sm:grid-cols-2">{([
         ['Procesare la fiecare minut',a.processing],['Antivirus ClamAV',data.planScannerReady],['Probă PDF, stocare, acces temporar și OCR',a.documents],
@@ -286,23 +359,7 @@ function AccountPanel({data,s,run,update,version,saved,all,reload}:{data:Data;s:
         ['Webhook de test primit anterior',Boolean(sender?.testWebhook)],['Tarife România · '+a.currency,!expired],['Buget pentru mesaje',a.configured&&a.monthly>a.used&&currency==='EUR']
       ] as const).map(([label,ok])=><div key={label} className={ok?'text-emerald-700':'text-amber-700'}>{ok?'✓ ':'De verificat · '}{label}</div>)}</div>
       {(expired||near)&&<p role="alert" className="text-sm text-amber-700">{expired?'Lipsesc tarife valabile. Expedierea este blocată.':'Actualizează tarifele înainte de '+format(a.until)+' pentru a evita oprirea expedierilor.'}</p>}
-      <details className="space-y-3 rounded-xl border p-4" open={!sender||!all.length}>
-        <summary className="cursor-pointer font-semibold">Șabloane WhatsApp · 5 texte fără numele proprietarului</summary>
-        <p className={muted}>În <a className="underline" target="_blank" rel="noreferrer" href="https://app.whatchimp.com/whatsapp/bot/manager">WhatChimp → Message Templates</a> creează fiecare mesaj în română, categoria Marketing, doar text, fără antet, butoane sau variabile. După aprobare sincronizează șabloanele.</p>
-        <button className={btn} disabled={!sender} onClick={reload}>Actualizează starea șabloanelor</button>
-        {templates.map(t=>{
-          const match=all.find(m=>m.name===t.name&&m.language.split('_')[0]==='ro');
-          const exact=match?.components.find(c=>c.type==='BODY')?.text?.trim()===t.body;
-          const ready=exact&&match?.sendable&&match.status==='APPROVED'&&match.category==='MARKETING';
-          return <article key={t.name} className="space-y-2 border-t pt-3 text-sm">
-            <div className="flex flex-wrap justify-between gap-2"><strong>{t.label}</strong><span className={ready?'text-emerald-700':'text-muted-foreground'}>{!match?'Pregătit în ImoDeus':!exact?'Text diferit în WhatChimp':ready?'Aprobat':match.status}</span></div>
-            <code className="break-all">{t.name}</code><p>{t.body}</p>
-            <div className="flex flex-wrap gap-2">{[t.name,t.body].map((v,i)=><button key={i} className={btn} onClick={()=>void onCopy(v)}>{copied===v?'Copiat':i?'Copiază textul':'Copiază identificatorul'}</button>)}
-              {ready&&t.key!=='test'&&<button className={btn} onClick={()=>update({[t.key]:t.name,language:match.language,...(t.key==='template'?{variables:[]}:{})})}>{s[t.key]===t.name?'Selectat':'Folosește șablonul'}</button>}</div>
-          </article>;
-        })}
-        {copied==='manual'&&<p>Selectează și copiază manual textul.</p>}
-      </details>
+      <TemplateStudio key={data.uid} sender={sender} all={all} reload={reload} agency={s.agencyName}/>
       <Label title="Invitație pentru proprietari · fără variabile"><select className={style} value={s.template} onChange={e=>{const t=invitationChoices.find(t=>t.name===e.target.value);update({template:e.target.value,language:t?.language||'ro',variables:[]});}}>
         <option value="">Alege după aprobare</option>{invitationChoices.map(t=><option value={t.name} key={t.name+t.language}>{t.name} · {t.language}</option>)}
       </select></Label>
@@ -388,7 +445,7 @@ function Configuration({data,run}:{data:Data;run:Run}) {
       </div>
       <p className={muted}>Limitele se aplică numai primei invitații, la nivelul întregii agenții. Jarvis poate răspunde și după atingerea plafonului de 10 proprietari noi în 60 de minute.</p>
       <p className={muted}>Șablonul trebuie să ceară acordul pentru colaborare. Pentru un răspuns simplu „Da” folosește o singură întrebare.</p>
-      <p className="rounded-lg border p-3 text-sm">Exemplu pentru aprobare în WhatsApp · {invitation}</p>
+
       {warning&&<p role="alert">{warning}</p>}
       {template&&<p className="rounded-xl bg-muted p-3 text-sm">{template.components.find(c=>c.type==='BODY')?.text}</p>}
       <div className="flex flex-wrap gap-4">{['Du','Lu','Ma','Mi','Jo','Vi','Sâ'].map((day,i)=><Check key={i} title={day} value={s.days.includes(i)} onChange={on=>update({days:on?[...s.days,i]:s.days.filter(d=>d!==i)})}/>)}</div>
@@ -562,10 +619,14 @@ export default function ProspectingWhatsApp() {
       if(['discover','checkTest','simulate','analyze','report','financeOptions','previewDraft','viewPlan'].includes(action))return result;
       if(action==='finance')setReport(undefined);
       if(['prepareTest','closeTest','allowLive'].includes(action)){open(false);move(['']);tab(false);showSection('');find('');filter('');assign('');status('');decide('');since('');}
+      if(action==='connect'||action==='provisionHook'){
+        await refresh().catch(()=>warn('Configurarea a fost salvată. Reîncarcă pagina pentru actualizare.'));
+        return result;
+      }
       const updated=await refresh();
       notify(action==='approve'?'Răspuns adăugat în coadă.':action==='check'?'Reverificare programată.':'Modificările au fost salvate.');
       return {...result,version:updated.version};
-    } catch(e){warn(message(e));} finally{lock(false);}
+    } catch(e){if(['discover','connect','provisionHook'].includes(action))throw e;warn(message(e));} finally{lock(false);}
   };
   if(!data)return <div className="p-6" role="status">{error || 'Se încarcă prospectarea WhatsApp…'}</div>;
   const s=data.settings;

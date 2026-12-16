@@ -22,6 +22,7 @@ import { deliveryAllowed, favoriteRef } from '@/lib/communications/prospecting/i
 import {accountOverview,saveAccount} from '@/lib/communications/prospecting/account';
 import {discoverBots} from '@/lib/communications/prospecting/discovery';
 import {testTemplateName} from '@/lib/communications/prospecting/collaboration';
+import {provisionHook,submitTemplate,templateDraft} from '@/lib/communications/prospecting/platform-management';
 import { connectWhatChimp } from '@/lib/communications/prospecting/whatchimp';
 
 export const runtime = 'nodejs';
@@ -113,7 +114,15 @@ async function handle(request: Request) {
     }
   }
   if (action==='report') return report(db,agencyId,body);
-  if (action==='connect') return connectWhatChimp(db,ctx,body);
+  if(['listTemplates','saveTemplateDraft','deleteTemplateDraft'].includes(action))return templateDraft(db,ctx,body);
+  if(action==='submitTemplate')return submitTemplate(db,ctx,body);
+  if(action==='provisionHook')return provisionHook(db,ctx,String(body.connectionId));
+  if(action==='connect'){
+    const result=await connectWhatChimp(db,ctx,body);
+    if(!result.modern)return result;
+    try{await provisionHook(db,ctx,result.id);return {...result,hookReady:true};}
+    catch{return {...result,hookReady:false};}
+  }
   if (action==='simulate') return {rows:(await candidates(db,agencyId,settingsSchema.parse(body.settings),Date.now())).slice(0,10)};
   if(action==='analyze') {
     const text=z.string().trim().min(1).max(2000).parse(body.text);

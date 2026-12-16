@@ -200,13 +200,14 @@ export function mediaLocation(raw:unknown) {
     return url;
   }catch{return null;}
 }
-export async function importProviderPlan(db:Firestore,b:Binding,raw:unknown,source:string) {
-  const url=mediaLocation(raw);
+export async function importProviderPlan(db:Firestore,b:Binding,raw:unknown,source:string,token?:string) {
+  const media=(raw as any)?.document||(raw as any)?.image;
+  const url=token?(/^med_[a-zA-Z0-9]+$/.test(media?.mediaId)?new URL('https://api.whatchimp.com/v1/media/'+media.mediaId):null):mediaLocation(raw);
   if(!url)return;
   const ref=itemFor(db,b).collection('mediaImports').doc(stableId(source));
   if((await ref.get()).exists)return;
   await db.runTransaction(tx=>authorize(db,tx,b,source));
-  const result=await fetch(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
+  const result=await fetch(url,{...(token?{headers:{Authorization:'Bearer '+token}}:{}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
   if(!result.ok)throw new Error('Fișier indisponibil.');
   await savePlan(db,b,await boundedBytes(result.body),source);
   await ref.set({source,at:nowIso()});

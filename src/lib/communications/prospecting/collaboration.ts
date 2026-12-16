@@ -6,16 +6,6 @@ export const signing='Semnăm contractul la prima vizionare cu un client prezent
 export const requestRLV='Ne puteți trimite aici releveul proprietății (RLV), complet dacă se poate? Dacă aveți doar o parte, ne ajută și aceea.';
 export const question='Sunteți de acord să colaborăm pentru vânzarea acestei proprietăți?';
 export const testTemplateName='nordia_test_colaborare_ro';
-export function campaignTemplates(agency='Nordia Homes'){
-  const intro='Bună ziua! Sunt Jarvis, asistentul virtual al agenției '+agency+'. ';
-  return [
-    {key:'test',name:testTemplateName,label:'Test izolat',body:intro+'Acesta este un test pentru o proprietate fictivă. '+question},
-    {key:'template',name:'nordia_colaborare_ro',label:'Solicitare de colaborare',body:intro+'Vă scriu în legătură cu proprietatea pe care o aveți la vânzare. Nu solicităm exclusivitate. Dacă nu mai doriți mesaje, puteți scrie STOP. '+question},
-    {key:'inviteReminder',name:'nordia_revenire_ro',label:'Revenire la invitație',body:'Bună ziua! Revin din partea agenției '+agency+' în legătură cu anunțul dumneavoastră. Dacă nu mai doriți mesaje, puteți scrie STOP. '+question},
-    {key:'planReminder',name:'nordia_releveu_ro',label:'Revenire pentru RLV',body:'Revin în legătură cu planul locuinței. '+documentQuestion+' Dacă nu îl aveți, ne puteți spune aici.'},
-    {key:'reopenTemplate',name:'nordia_reluare_ro',label:'Reluarea discuției',body:reopenQuestion},
-  ] as const;
-}
 export const invitation='Bună ziua! Vă contactăm în legătură cu anunțul „{{1}}”. Nu solicităm exclusivitate. '+question;
 export const proposal='Vă mulțumim pentru acord! Vă trimitem spre consultare draftul contractului de colaborare.\n'+contractMarker+'\n\n'+terms+'\n\n'+signing+'\n\n'+requestRLV;
 
