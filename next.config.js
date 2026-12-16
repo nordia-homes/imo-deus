@@ -1,6 +1,12 @@
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  async rewrites() {
+    return { beforeFiles: [
+      {source:'/whatchimp-test-draft.pdf',destination:'/api/communications/whatchimp-demo/draft'},
+      {source:'/whatchimp-test-rlv.pdf',destination:'/api/communications/whatchimp-demo/rlv'},
+    ], afterFiles: [], fallback: [] };
+  },
   distDir: process.env.NEXT_DIST_DIR || '.next',
   serverExternalPackages: ['@napi-rs/canvas', 'tesseract.js', 'tesseract.js-core', '@sparticuz/chromium', 'ffmpeg-static', 'ws'],
   outputFileTracingIncludes: {

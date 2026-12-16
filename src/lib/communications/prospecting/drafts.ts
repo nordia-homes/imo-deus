@@ -57,7 +57,7 @@ export async function draftLink(agencyId:string,id:string) {
   if(id===testDraftId) {
     const origin=new URL(process.env.APP_BASE_URL || '');
     if(origin.protocol!=='https:')throw new CommunicationError('Configurează adresa HTTPS a aplicației.',503);
-    return origin.origin+'/whatchimp-test-draft.pdf';
+    return origin.origin+'/api/communications/whatchimp-demo/draft';
   }
   const file=adminStorage.bucket().file(path(agencyId,id));
   if(!(await file.exists())[0]) throw new CommunicationError('Draftul nu mai este disponibil.',409);

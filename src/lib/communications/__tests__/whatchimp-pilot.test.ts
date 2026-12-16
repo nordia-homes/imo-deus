@@ -4,6 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {Firestore} from 'firebase-admin/firestore';
 import {afterEach,afterAll,describe,expect,it,vi} from 'vitest';
 import {POST} from '@/app/api/communications/prospecting/route';
+import {GET as draftPdf} from '@/app/api/communications/whatchimp-demo/draft/route';
+import {GET as planPdf} from '@/app/api/communications/whatchimp-demo/rlv/route';
 import {stableId} from '../crypto';
 import {queueMessage,drainOutbound} from '../outbound';
 import {runAgency} from '../prospecting/worker';
@@ -17,6 +19,13 @@ let auth:any;
 vi.mock('@/lib/ai-assistant/access',()=>({assistantContext:async()=>auth,collectionFor:(c:any,n:string)=>c.adminDb.collection('agencies').doc(c.agencyId).collection(n)}));
 vi.mock('@/firebase/admin',()=>({adminStorage:{bucket:()=>{throw Error('Pilot must not access the agency PDF')}}}));
 vi.mock('../prospecting/plan-scanner',()=>({planScannerReady:async()=>false}));
+
+it.each([['draft',draftPdf],['rlv',planPdf]] as const)('serves the exact synthetic %s PDF without access to agency storage',async (name,serve)=>{
+  const response=await serve();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Content-Type')).toBe('application/pdf');
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(await readFile('public/whatchimp-test-'+name+'.pdf'));
+});
 
 it('reads the public synthetic RLV using the same local parser as uploads',async()=>{
   const bytes=await readFile('public/whatchimp-test-rlv.pdf');
@@ -135,7 +144,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('isolated WhatChimp pilot'
     const config=(await root.get()).data()!;
     await reviewReply(db,auth,item,(await item.get()).data()!,config.settings,config.revision);
     await drainOutbound(db);
-    expect(sent[1]?.get('message')).toContain('https://pilot.example/whatchimp-test-draft.pdf');
+    expect(sent[1]?.get('message')).toContain('https://pilot.example/api/communications/whatchimp-demo/draft');
     expect(sent[1]?.get('message')).toContain('2%');
     expect(sent[1]?.get('message')).toContain('releveul');
     expect((await root.get()).get('slots')).toBeUndefined();

@@ -181,7 +181,7 @@ function Pilot({data,run,s,templates,update}:{data:Data;run:Run;s:Settings;templ
   if(!senders.length)return <p className={panel}>Conectează un expeditor WhatChimp pentru a pregăti un test izolat.</p>;
   return <section className={panel+' space-y-4 border-amber-500/60'}>
     <h2 className="font-semibold">{active?'Test izolat · +'+gate.phone:'Test izolat WhatChimp'}</h2>
-    <p className={muted}>O singură proprietate fictivă, un singur număr autorizat. Agentul 1 și revenirile sunt oprite. Comisionul testat este 2%. <a className="underline" href="/whatchimp-test-draft.pdf" target="_blank" rel="noreferrer">Vezi PDF-ul demonstrativ</a> · <a className="underline" href="/whatchimp-test-rlv.pdf" download>Descarcă releveul fictiv</a></p>
+    <p className={muted}>O singură proprietate fictivă, un singur număr autorizat. Agentul 1 și revenirile sunt oprite. Comisionul testat este 2%. <a className="underline" href="/api/communications/whatchimp-demo/draft" target="_blank" rel="noreferrer">Vezi PDF-ul demonstrativ</a> · <a className="underline" href="/api/communications/whatchimp-demo/rlv" download>Descarcă releveul fictiv</a></p>
     {!active&&<>
       <div className={grid}>
         <Label title="Expeditor de test"><select className={style} value={selected?.id||''} onChange={e=>{display(undefined);update({connectionId:e.target.value,template:'',variables:[]});}}>

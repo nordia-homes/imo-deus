@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import {formatAppHostingError} from '@/lib/firebase-app-hosting';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assistantContext, collectionFor } from '@/lib/ai-assistant/access';
@@ -201,6 +202,9 @@ async function endpoint(request:Request) {
   catch (error) {
     if (error instanceof CommunicationError) return NextResponse.json({message:error.message},{status:error.status});
     if (error instanceof z.ZodError) return NextResponse.json({message:error.issues[0]?.message || 'Date incorecte.'},{status:400});
+    const {status}=formatAppHostingError(error);
+    if(status===401 || status===403)
+      return NextResponse.json({message:status===401?'Autentificare necesară.':'Acces refuzat.'},{status,headers:{'Cache-Control':'no-store'}});
     return NextResponse.json({message:'Operația nu a reușit. Verifică autentificarea, conexiunea și configurația.'},{status:500});
   }
 }
