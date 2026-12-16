@@ -27,6 +27,7 @@ import {
   BadgeCheck,
   Copyright,
   PhoneCall,
+  MessageCircle,
   Megaphone,
   Facebook,
   UserRoundCog,
@@ -256,6 +257,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <Link href="/owner-listings">
                         <Newspaper />
                         <span>Anunțuri Proprietari</span>
+                    </Link>
+                </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+                <SidebarMenuButton tooltip="Prospectare WhatsApp" asChild isActive={currentPath === '/owner-listings/prospecting/whatsapp'}>
+                    <Link href="/owner-listings/prospecting/whatsapp">
+                        <MessageCircle />
+                        <span>Prospectare WhatsApp</span>
                     </Link>
                 </SidebarMenuButton>
             </SidebarMenuItem>

@@ -42,6 +42,14 @@ describe.skipIf(!enabled)('communications Firestore rules', () => {
     await assertFails(getDoc(doc(foreign,'agencies','a','conversations','c','messages','m')));
     await assertFails(setDoc(doc(own,'agencies','a','communicationBudgets','2026-09-EUR'), {limitMicros:999999}));
     await assertFails(getDoc(doc(own,'communicationSecrets','any')));
+    for (const resource of ['ownerListingFavorites','aiOutreachCalls','aiOutreachPhoneClaims','communicationConsents']) {
+      await assertFails(setDoc(doc(own,'agencies','a',resource,'fake'), {status:'granted'}));
+    }
+    await assertFails(setDoc(doc(own,'whatChimpOperations','a'),{mode:'live'}));
+    await assertFails(setDoc(doc(own,'whatChimpRates','ro'),{amountMicros:0}));
+    await assertFails(setDoc(doc(own,'whatsappProspecting','a'), {slots:[]}));
+    await assertFails(getDoc(doc(own,'whatsappProspecting','a','items','fake')));
+    await assertFails(setDoc(doc(own,'whatChimpSync','fake'), {due:0}));
     await assertFails(setDoc(doc(own,'agencies','a','communicationPropertyShares','share'), {messageId:'fake'}));
     await assertFails(getDoc(doc(own,'agencies','a','communicationPropertyShares','share')));
   });

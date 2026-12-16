@@ -2,8 +2,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || '.next',
-  serverExternalPackages: ['@napi-rs/canvas', '@sparticuz/chromium', 'ffmpeg-static', 'ws'],
+  serverExternalPackages: ['@napi-rs/canvas', 'tesseract.js', 'tesseract.js-core', '@sparticuz/chromium', 'ffmpeg-static', 'ws'],
   outputFileTracingIncludes: {
+    '/api/communications-worker': ['node_modules/tesseract.js/**/*', 'node_modules/tesseract.js-core/**/*', 'node_modules/@tesseract.js-data/ron/4.0.0_best_int/**/*'],
     '/*': [
       'node_modules/@sparticuz/chromium/bin/**/*',
       'node_modules/ffmpeg-static/**/*',

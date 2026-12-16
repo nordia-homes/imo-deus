@@ -270,7 +270,7 @@ export async function launchAiOutreachCall(input: LaunchCallInput) {
     // can each lock their own row and deadlock while reading the shared history.
     const agency = adminDb.collection('agencies').doc(call.agencyId);
     const phoneRef = agency.collection('aiOutreachPhoneClaims').doc(createHash('sha256').update(normalizeAiOutreachPhone(call.ownerPhone)).digest('hex'));
-    await tx.get(phoneRef);
+    const priorContact = await tx.get(phoneRef);
     const current = await tx.get(callRef);
     const ownerRef = adminDb.collection('agencies').doc(call.agencyId).collection('aiOutreachOwnerListingStatuses').doc(call.ownerListingId);
     const owner = await tx.get(ownerRef);
@@ -292,6 +292,8 @@ export async function launchAiOutreachCall(input: LaunchCallInput) {
       return false;
     };
     if (actor.data()?.role !== 'admin' && assignedOwner && assignedOwner !== actorId) return cancelBeforeDispatch('prospect_reassigned', 'Prospectul este atribuit altui agent. Apelul nu a fost lansat.');
+    if (priorContact.get('refused') || priorContact.get('blockCalls') || priorContact.get('whatsappJobId'))
+      return cancelBeforeDispatch('owner_phone_duplicate', 'Verifică istoricul de contactare WhatsApp al proprietarului.');
     if (owner.data()?.aiDoNotCall === true) return cancelBeforeDispatch('owner_do_not_call', 'Proprietarul a refuzat contactarea. Apelul nu a fost lansat.');
     if (dispatchSettings.enabled !== true) {
       return cancelBeforeDispatch('outreach_disabled', 'Apelurile AI sunt dezactivate pentru această agenție. Apelul nu a fost lansat.');
@@ -334,7 +336,7 @@ export async function launchAiOutreachCall(input: LaunchCallInput) {
       return false;
     }
     const now = new Date().toISOString();
-    tx.set(phoneRef, { callId: call.id, ownerListingId: call.ownerListingId, updatedAt: now });
+    tx.set(phoneRef, { callId: call.id, ownerListingId: call.ownerListingId, updatedAt: now }, {merge:true});
     tx.update(callRef, { status: 'calling', outcome: 'calling', providerDispatchStartedAt: now, updatedAt: now });
     tx.set(ownerRef, { agencyId: call.agencyId, ownerListingId: call.ownerListingId, latestAiCallId: call.id, aiOutreachStatus: 'calling', aiOutreachOutcome: 'calling', aiOutreachUpdatedAt: now, updatedAt: now }, { merge: true });
     return true;

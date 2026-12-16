@@ -2,6 +2,8 @@ export type Channel = 'storia' | 'whatsapp' | 'messenger' | 'instagram';
 export type Capability = 'publish' | 'receive' | 'send' | 'comments' | 'insights' | 'templates' | 'nativeSync';
 export type CapabilityState = { status: 'active' | 'configuration_required' | 'reconnect_required' | 'unavailable'; reason: string };
 export type Connection = {
+  provider?: 'meta' | 'whatchimp';
+  botId?: string;
   id: string; agencyId: string; channel: Channel; externalId: string; name: string;
   parentId?: string; currency?: string; appId?: string; status: 'connected' | 'disconnected'; capabilities: Partial<Record<Capability, CapabilityState>>;
   updatedAt: string; mode?: 'cloud' | 'coexistence'; lastSyncAt?: string; historyFrom?: string;

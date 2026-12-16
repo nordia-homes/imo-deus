@@ -1,4 +1,11 @@
 import { portalBatchSchema, validatePortalBatch } from './portal-batch';
+import { validReminder, type FollowKind } from './prospecting/follow';
+import { planLink } from './prospecting/rlv';
+import { asksCollaboration, uploadMarker, contractMarker } from './prospecting/collaboration';
+import { draftLink } from './prospecting/drafts';
+import { checkDestination, favoriteRef } from './prospecting/isolation';
+import { reserveDispatch } from './prospecting/dispatch';
+import { ProviderRejected, sendWhatChimp, whatChimpTemplates } from './prospecting/whatchimp';
 import { randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { previousPropertyShare } from './property-share-history';
@@ -37,6 +44,22 @@ async function assertCurrentRecipientEligibility(db: Firestore, actor: Actor, co
   if (scoped.data()?.status === 'revoked') throw new CommunicationError('Contactul a retras acordul pentru această comunicare.', 409);
   if (input.template && scoped.data()?.status !== 'granted') throw new CommunicationError('Nu există consimțământ înregistrat pentru această comunicare.', 409);
 }
+export async function whatsappRate(db:Firestore,category:string,phone:string,currency:string|undefined,inWindow:boolean,provider?:'meta'|'whatchimp') {
+  if(!currency) throw new CommunicationError('Moneda WABA nu este verificată. Reconectează numărul WhatsApp.',409);
+  const rows=await db.collection(provider==='whatchimp'?'whatChimpRates':'communicationRates').where('category','==',category).get();
+  const now=nowIso();
+  const rate=rows.docs.filter(d=>{
+    const r=d.data();
+    return typeof r.prefix==='string' && phone.startsWith(r.prefix) && r.currency===currency &&
+      r.validFrom<=now && r.validUntil>now && (!r.inWindowOnly || inWindow);
+  }).sort((a,b)=>b.get('prefix').length-a.get('prefix').length ||
+    String(b.get('validFrom')).localeCompare(String(a.get('validFrom'))))[0];
+  const amountMicros=rate?.get('amountMicros');
+  if(!Number.isSafeInteger(amountMicros) || amountMicros<0)
+    throw new CommunicationError('Tariful WhatsApp nu este configurat sau a expirat. Trimiterea este blocată. Primirea rămâne activă.',409);
+  return {id:rate.id,currency,amountMicros:amountMicros as number};
+}
+
 export async function estimateSend(db: Firestore, actor: Actor, conversation: Conversation, input: SendInput) {
   const { connection, token } = await connectionToken(db, actor, conversation.connectionId, 'send');
   if (conversation.channel === 'storia') throw new CommunicationError('Continuă răspunsul pe Storia.');
@@ -46,9 +69,14 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
   let templateComponents: Array<Record<string, unknown>> = [];
   if (!inWindow && !input.template) throw new CommunicationError('Fereastra de răspuns a expirat. Pentru WhatsApp selectează un șablon aprobat.');
   if (conversation.channel === 'whatsapp') {
+    if (connection.provider === 'whatchimp') {
+      await checkDestination(db,conversation,actor.uid);
+      if (input.attachmentId) throw new CommunicationError('Această conexiune WhatChimp acceptă text și șabloane.');
+    } else {
     assertWhatsAppAccess(actor);
     if (connection.appId !== whatsappAppId()) throw new CommunicationError('Reconectează numărul la noua aplicație WhatsApp.', 409);
     if (process.env.WHATSAPP_ONBOARDING_MODE === 'test' && !(process.env.WHATSAPP_TEST_RECIPIENTS || '').split(',').map(v => v.trim().replace(/^\+/, '')).includes(conversation.externalParticipantId)) throw new CommunicationError('Trimiterea către acest destinatar nu este disponibilă. Contactează suportul ImoDeus.', 403);
+    }
     const globalConsent = await agencyCollection(db, actor.agencyId, 'communicationConsents')
       .doc(stableId(conversation.connectionId, conversation.externalParticipantId, 'all')).get();
     if (globalConsent.data()?.status === 'revoked') throw new CommunicationError('Contactul a cerut oprirea mesajelor WhatsApp.', 409);
@@ -60,7 +88,7 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
   }
   if (input.template) {
     if (conversation.channel !== 'whatsapp') throw new CommunicationError('Șabloanele sunt disponibile pentru WhatsApp.');
-    const templates = await listWhatsAppTemplates(connection.parentId || '', token, input.template.name);
+    const templates = connection.provider === 'whatchimp' ? await whatChimpTemplates(connection.externalId, token) : await listWhatsAppTemplates(connection.parentId || '', token, input.template.name);
     const template = templates.find(t => t.name === input.template!.name && t.language === input.template!.language && t.status === 'APPROVED');
     if (!template) throw new CommunicationError('Șablonul nu este aprobat pentru limba aleasă.');
     const expectedParameters = bodyParameterCount(template);
@@ -76,16 +104,17 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
   if (attachment && conversation.channel !== 'whatsapp' && input.text) throw new CommunicationError('Trimite textul și fișierul ca mesaje separate pe acest canal.');
   if (conversation.channel !== 'whatsapp') return { amount: 0, currency: 'EUR', category, renderedText, rateId: 'meta-messaging', body: { recipient: { id: conversation.externalParticipantId }, message: attachment ? { attachment: { type: attachment.type === 'document' ? 'file' : attachment.type, payload: { url: attachment.url } } } : { text: input.text }, messaging_type: 'RESPONSE' } };
   // Rates are server-managed, versioned data. Never assume a free service window from stale code.
-  const rateRows = await db.collection('communicationRates').where('category', '==', category).get();
-  const now = nowIso();
-  if (!connection.currency) throw new CommunicationError('Moneda WABA nu este verificată. Reconectează numărul WhatsApp.', 409);
-  const rate = rateRows.docs.map(d => ({ ...d.data(), id: d.id })).filter((r: any) => typeof r.prefix === 'string' && conversation.externalParticipantId.startsWith(r.prefix) && r.currency === connection.currency && r.validFrom <= now && r.validUntil > now && (!r.inWindowOnly || inWindow)).sort((a: any, b: any) => b.prefix.length - a.prefix.length || String(b.validFrom).localeCompare(String(a.validFrom)))[0] as any;
-  if (!rate || !Number.isSafeInteger(rate.amountMicros) || rate.amountMicros < 0) throw new CommunicationError('Tariful WhatsApp nu este configurat sau a expirat. Trimiterea este blocată; primirea rămâne activă.', 409);
+  const rate=await whatsappRate(db,category,conversation.externalParticipantId,connection.currency,inWindow,connection.provider);
+
+
+
+
   const body = input.template ? { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: 'template', template: { name: input.template.name, language: { code: input.template.language }, ...(templateComponents.length ? { components: templateComponents } : {}) } } : { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: 'text', text: { body: input.text } };
   const mediaBody = attachment ? { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: attachment.type, [attachment.type]: { link: attachment.url, ...(input.text ? { caption: input.text } : {}), ...(attachment.type === 'document' ? { filename: attachment.name } : {}) } } : null;
   return { amount: rate.amountMicros as number, currency: rate.currency as string, category, renderedText, rateId: rate.id as string, body: mediaBody || body };
 }
-export async function queueMessage(db: Firestore, actor: Actor, id: string, body: unknown, preview = false) {
+export type Workflow = { follow?:FollowKind; notice?:string; documentVersion?:number; renew?:boolean; contractId?:string; listingId: string; revision: string; replyId?: string; version?: number; approved?: boolean };
+export async function queueMessage(db: Firestore, actor: Actor, id: string, body: unknown, preview = false, workflow?: Workflow) {
   const input = inputSchema.parse(body);
   if (input.preventPropertyResend && !input.matchingSelection) throw new CommunicationError('Selecția proprietății este necesară.', 400);
   const conversation = await getConversation(db, actor, id);
@@ -132,6 +161,7 @@ export async function queueMessage(db: Firestore, actor: Actor, id: string, body
     await assertPersonalRecipient(db, actor, { ...fresh.data(), id }, input.personalRecipient, tx);
     assertNoReplySince(fresh.data()!, input.stopOnReplySince);
     await assertCurrentRecipientEligibility(db, actor, { ...fresh.data(), id } as Conversation, input, estimate.category, tx);
+    const gateId=await checkDestination(db,{...fresh.data(),id} as Conversation,actor.uid,tx);
     await assertMatchingSend(db, actor, fresh.data()!, input.matchingSelection, tx);
     const batchClaims = await validatePortalBatch(db, actor, fresh.data()!, input, tx, jobId);
     const shareRef = input.matchingSelection ? agencyCollection(db, actor.agencyId, 'communicationPropertyShares').doc(stableId(input.matchingSelection.contactId, input.matchingSelection.propertyId)) : null;
@@ -142,6 +172,31 @@ export async function queueMessage(db: Firestore, actor: Actor, id: string, body
       if (previousShare.historical && shareRef) tx.create(shareRef, { contactId: input.matchingSelection!.contactId, propertyId: input.matchingSelection!.propertyId, messageId: previousShare.messageId, conversationId: previousShare.conversationId, createdAt: nowIso(), recoveredFromHistory: true });
       return { messageId: previousShare.messageId, status: priorJob.data()?.status || 'unknown', duplicate: true };
     }
+    if(workflow?.follow || workflow?.notice){
+      const currentItem=await tx.get(db.collection('whatsappProspecting').doc(actor.agencyId).collection('items').doc(workflow.listingId));
+      if(currentItem.get('followRequest')!==input.requestId || currentItem.get('conversationId')!==id ||
+        currentItem.get('uid')!==actor.uid || fresh.get('version')!==workflow.version ||
+        (currentItem.get('documentVersion')||0)!==workflow.documentVersion ||
+        (workflow.follow && (!validReminder(workflow.follow,estimate.renderedText) || (input.template && estimate.category!=='marketing'))))
+        throw new CommunicationError('Revenirea nu mai corespunde conversației sau șablonului.',409);
+    } else if (workflow?.replyId) {
+      const currentItem=await tx.get(db.collection('whatsappProspecting').doc(actor.agencyId).collection('items').doc(workflow.listingId));
+      if(currentItem.get('replyId')!==workflow.replyId || currentItem.get('replyRequest')!==input.requestId ||
+        currentItem.get('replyState')!=='draft' || fresh.get('version')!==workflow.version ||
+        currentItem.get('uid')!==actor.uid || currentItem.get('conversationId')!==id)
+        throw new CommunicationError('Răspuns depășit. Verifică ultima conversație.',409);
+      if(workflow.contractId) {
+        if(input.text!==currentItem.get('draft') || (currentItem.get('contractSentAt') && !workflow.renew) || currentItem.get('decision')!=='collaborates' || !currentItem.get('contractPending'))
+          throw new CommunicationError('Verifică acordul și istoricul draftului.',409);
+        const prior=currentItem.get('contractJob');
+        if(prior) {
+          const previous=await tx.get(db.collection('communicationOutboundJobs').doc(prior));
+          // A queued job is fenced by contractJob at dispatch. Never replace an in-flight or uncertain send.
+          if(!(workflow.renew && ['delivered','read'].includes(previous.get('status'))) && !['queued','deferred'].includes(previous.get('status')) && !safeToRetryOutbound(previous.data() || {}))
+            throw new CommunicationError('Verifică trimiterea anterioară a draftului în WhatChimp.',409);
+        }
+      }
+    }
     const currentBinding = await bindViewingConfirmation(db, actor.agencyId, { ...fresh.data(), id }, input.viewingConfirmation, tx);
     if (JSON.stringify(currentBinding) !== JSON.stringify(binding)) throw new CommunicationError('Programarea s-a schimbat înaintea trimiterii.', 409);
     if (estimate.amount > 0) tx.set(budgetRef, { currency: estimate.currency, limitMicros: budget.data()?.limitMicros || 0, spentMicros: budget.data()?.spentMicros || 0,
@@ -151,7 +206,15 @@ export async function queueMessage(db: Firestore, actor: Actor, id: string, body
     tx.create(conversationRef.collection('messages').doc(jobId), { ...message, ...(binding ? { viewingConfirmation: binding } : {}) });
     if (shareRef) tx.create(shareRef, { contactId: input.matchingSelection!.contactId, propertyId: input.matchingSelection!.propertyId, messageId: jobId, conversationId: id, createdAt: nowIso() });
     for (const claim of batchClaims) tx.create(claim.ref, { contactId: claim.contactId, propertyId: claim.propertyId, portalId: claim.portalId, batchId: claim.batchId, messageId: jobId, conversationId: id, createdAt: nowIso() });
-    tx.create(job, { agencyId: actor.agencyId, uid: actor.uid, conversationId: id, connectionId: conversation.connectionId, input, recipientRevision: recipient,
+    if (workflow && !workflow.replyId && !workflow.follow && !workflow.notice && (estimate.category !== 'marketing' || !asksCollaboration(estimate.renderedText)))
+      throw new CommunicationError('Alege un șablon aprobat care cere acordul de colaborare.');
+    if (workflow) {
+      const item = db.collection('whatsappProspecting').doc(actor.agencyId).collection('items').doc(workflow.listingId);
+      tx.update(item, workflow.follow || workflow.notice ? {followJob:jobId,followAt:null,blocked:''} : workflow.replyId ? { replyJob: jobId, draft: '', replyState:'queued',...(workflow.contractId?{contractJob:jobId,contractStatus:'queued'}:{}) } : { jobId, state:'queued' });
+    } else if (conversation.channel === 'whatsapp' && conversation.ownerListingId) {
+      tx.set(conversationRef, { humanTakeover: true }, {merge:true});
+    }
+    tx.create(job, { ...(gateId?{gateId}:{}), ...(workflow ? { workflow } : {}), agencyId: actor.agencyId, uid: actor.uid, conversationId: id, connectionId: conversation.connectionId, input, recipientRevision: recipient,
       ...(binding ? { viewingConfirmation: binding } : {}), estimate: { amount: estimate.amount, currency: estimate.currency, rateId: estimate.rateId }, budgetId: budgetRef.id, budgetSettled: false, status: 'queued', createdAt: nowIso() });
   });
   return queued || { messageId: jobId, status: 'queued' };
@@ -196,6 +259,7 @@ export async function retryOutboundMessage(db: Firestore, actor: Actor, conversa
     const current = freshJob.data(), message = freshMessage.data();
     if (profile.data()?.agencyId !== actor.agencyId || profile.data()?.role !== actor.role || !['agent', 'admin'].includes(actor.role || '') || !freshConversation.exists || !canReadConversation(actor, freshConversation.data() as Conversation)) throw new CommunicationError('Acces revocat.', 403);
     if (!current || current.agencyId !== actor.agencyId || current.conversationId !== conversationId) throw new CommunicationError('Mesaj invalid.', 409);
+    await checkDestination(db,conversation,actor.uid,tx,current.gateId||'');
     if (current.lastRetryFailureId === failureId) return { messageId, status: current.status, requeued: false };
     if (!safeToRetryOutbound(current) || current.failureId !== failureId || !current.budgetSettled || !isDeepStrictEqual(current.input, job.input)) throw new CommunicationError('Starea mesajului s-a schimbat.', 409);
     if (!message || message.agencyId !== actor.agencyId || message.conversationId !== conversationId || message.origin !== 'imodeus' || message.direction !== 'sent' || message.status !== 'failed' || message.externalId || message.text !== estimate.renderedText) throw new CommunicationError('Conținutul sau confirmarea mesajului s-a schimbat.', 409);
@@ -269,12 +333,34 @@ export async function drainOutbound(db: Firestore) {
       if (message.exists) tx.update(ref, { status: 'unknown' });
     }); } catch { failures.push('Send recovery failed'); }
   }
-  const inboundBacklog = await db.collection('communicationWebhookEvents').where('status', 'in', ['queued', 'failed']).limit(1).get();
-  const jobs = await db.collection('communicationOutboundJobs').where('status', '==', 'queued').limit(3).get();
+  const outbound = db.collection('communicationOutboundJobs');
+  const due = await outbound.where('resumeAt','<=',Date.now()).limit(12).get();
+  for (const row of due.docs) await db.runTransaction(async tx => {
+    const current = await tx.get(row.ref);
+    if (current.get('status') === 'deferred' && current.get('resumeAt') <= Date.now())
+      tx.update(row.ref,{status:'queued',resumeAt:FieldValue.delete()});
+  });
+  const inboundBacklog = await db.collection('communicationWebhookEvents').where('status', 'in', ['queued', 'failed']).get();
+  const blocked = new Set<string>();
+  for (const event of inboundBacklog.docs) {
+    if (event.get('channel') === 'meta') continue;
+    try {
+      for (const entry of JSON.parse(event.get('raw')).entry) {
+        for (const change of entry.changes || []) {
+          const number = change.value?.metadata?.phone_number_id;
+          if (number) blocked.add(String(number));
+        }
+      }
+    } catch { failures.push('Invalid webhook payload'); }
+  }
+  const jobs = await outbound.where('status', '==', 'queued').limit(24).get();
   for (const row of jobs.docs) {
     try {
     const queuedConversation = await agencyCollection(db, row.data().agencyId, 'conversations').doc(row.data().conversationId).get();
-    if (queuedConversation.data()?.channel === 'whatsapp' && !inboundBacklog.empty) continue;
+    if (queuedConversation.data()?.channel === 'whatsapp' && blocked.size) {
+      const sender = await agencyCollection(db,row.get('agencyId'),'channelConnections').doc(row.get('connectionId')).get();
+      if (blocked.has(sender.get('externalId'))) continue;
+    }
     const claimed = await db.runTransaction(async tx => { const fresh = await tx.get(row.ref); if (fresh.data()?.status !== 'queued') return null; tx.update(row.ref, { status: 'sending', leaseUntil: Date.now() + 90000 }); return fresh.data()!; });
     if (!claimed) continue;
     const job = claimed;
@@ -289,6 +375,15 @@ export async function drainOutbound(db: Firestore) {
       assertRecipientRevision(conversation, job.recipientRevision);
       if (job.input.expectedRecipientRevision !== undefined) assertRecipientRevision(conversation, job.input.expectedRecipientRevision);
       await assertPersonalRecipient(db, actor, conversation, job.input.personalRecipient);
+      if(job.gateId) {
+        const root=await db.collection('whatsappProspecting').doc(job.agencyId).get();
+        if(root.get('whatChimp.id')===job.gateId && root.get('whatChimp.mode')==='test' && root.get('settings.paused')){
+          await row.ref.update({status:'deferred',resumeAt:Date.now()+60000}); continue;
+        }
+        if(root.get('whatChimp.mode')==='test' && !job.workflow?.replyId && job.workflow && !job.workflow.follow && !job.workflow.notice &&
+           root.get('testPreview')!==(await messageRef.get()).get('text')) throw new CommunicationError('Invitația de test s-a schimbat.',409);
+      }
+      await checkDestination(db,conversation,actor.uid,undefined,job.gateId||'');
       const estimate = await estimateSend(db, actor, conversation, job.input);
       if (job.input.sendApproval !== undefined || job.input.expectedRecipientRevision !== undefined) assertSendApproval(job.input.sendApproval, estimate);
       if (estimate.currency !== job.estimate.currency || estimate.amount > job.estimate.amount) throw new CommunicationError('Tariful s-a modificat. Pregătește din nou trimiterea.');
@@ -303,9 +398,28 @@ export async function drainOutbound(db: Firestore) {
       if (JSON.stringify(currentBinding) !== JSON.stringify(job.viewingConfirmation || null)) throw new CommunicationError('Programarea sau participantul s-a schimbat.', 409);
       assertViewingTemplate(currentBinding, estimate.renderedText, Boolean(job.input.template));
       await assertCurrentRecipientEligibility(db, actor, latestConversation, job.input, estimate.category);
+      if(job.workflow?.follow && (!validReminder(job.workflow.follow,estimate.renderedText) || (job.input.template && estimate.category!=='marketing')))
+        throw new CommunicationError('Reverifică șablonul revenirii.');
+      if(job.gateId && job.input.template && (await messageRef.get()).get('text')!==estimate.renderedText)
+        throw new CommunicationError('Textul șablonului a fost modificat după confirmare.',409);
+      if(job.workflow && !job.workflow.replyId && !job.workflow.follow && !job.workflow.notice && (estimate.category!=='marketing'||!asksCollaboration(estimate.renderedText)))
+        throw new CommunicationError('Șablonul nu mai solicită acordul de colaborare.');
+      const link=job.workflow?.contractId ? await draftLink(job.agencyId,job.workflow.contractId):null;
+      if (!await reserveDispatch(db, row.ref, job, latestConversation, estimate.category)) continue;
+      const upload=job.workflow && job.input.text.includes(uploadMarker)?planLink(job,latestConversation.externalParticipantId):null;
+      if(link || upload) {
+        const text=job.input.text.replace(contractMarker,()=>link||'').replace(uploadMarker,()=>upload||'');
+        job.input={...job.input,text};
+        if(!('text' in estimate.body) || typeof estimate.body.text!=='object' || !('body' in estimate.body.text))
+          throw new CommunicationError('Mesajul cu draft necesită un răspuns WhatsApp de tip text.');
+        estimate.body.text.body=text;
+      }
       await messageRef.update({ status: 'sending' });
+      if(connection.provider==='whatchimp' || job.gateId) await checkDestination(db,latestConversation,actor.uid,undefined,job.gateId||'');
       attempted = true;
-      const response = await graph(`/${connection.externalId}/messages`, token, { ...estimate.body, ...(connection.channel === 'whatsapp' ? { biz_opaque_callback_data: receiptCorrelation(row.id, connection.id) } : {}) });
+      const response = connection.provider === 'whatchimp'
+        ? { message_id: await sendWhatChimp(connection, token, latestConversation.externalParticipantId, job.input) }
+        : await graph(`/${connection.externalId}/messages`, token, { ...estimate.body, ...(connection.channel === 'whatsapp' ? { biz_opaque_callback_data: receiptCorrelation(row.id, connection.id) } : {}) });
       const externalId = response.messages?.[0]?.id || response.message_id;
       if (!externalId) throw new Error('Platforma nu a returnat identificatorul mesajului.');
       // Persist provider acceptance before the larger receipt/echo transaction.
@@ -318,12 +432,32 @@ export async function drainOutbound(db: Firestore) {
         const [conversationDoc, currentMessage] = await Promise.all([tx.get(conversationRef), tx.get(messageRef)]);
         const current = conversationDoc.data() as Conversation;
         const echo = echoId && echoId !== row.id ? await tx.get(conversationRef.collection('messages').doc(echoId)) : null;
+        const itemRef=job.workflow?db.collection('whatsappProspecting').doc(job.agencyId).collection('items').doc(job.workflow.listingId):null;
+        const prospect=itemRef?await tx.get(itemRef):null;
         tx.set(mapping, { connectionId: job.connectionId, conversationId: job.conversationId, messageId: row.id });
         const confirmedStatus = advanceStatus(currentMessage.data()?.status || 'accepted', echo?.data()?.status || existing.data()?.pendingStatus || 'accepted');
         tx.update(messageRef, { externalId, status: confirmedStatus, ...(confirmedStatus === 'failed' ? { failedAt: currentMessage.data()?.failedAt || echo?.data()?.failedAt || existing.data()?.pendingFailedAt || nowIso() } : {}), ...(confirmedStatus === 'failed' && existing.data()?.pendingError ? { error: existing.data()?.pendingError } : {}) });
         if (echo?.exists) tx.delete(echo.ref);
         const sentAt = nowIso();
-        tx.update(conversationRef, { lastOutboundAt: sentAt, lastMessageAt: sentAt, latestMessage: job.input.text || `[${job.input.template?.name}]`, needsReply: Boolean(current.lastInboundAt && current.lastInboundAt > sentAt), status: current.status === 'spam' ? 'spam' : 'waiting', version: current.version + 1 });
+        tx.update(conversationRef, { lastOutboundAt: sentAt, lastMessageAt: sentAt, latestMessage: (job.workflow?.contractId?'Draft de colaborare și solicitare RLV':job.input.text) || `[${job.input.template?.name}]`, needsReply: Boolean(current.lastInboundAt && current.lastInboundAt > sentAt), status: current.status === 'spam' ? 'spam' : 'waiting', version: current.version + 1 });
+        if(itemRef && prospect?.exists && confirmedStatus!=='failed'){
+          const wf=job.workflow;
+          if(wf.follow || wf.notice){
+            const same=prospect.get('followJob')===row.id;
+            tx.update(itemRef,{...(same?{followRequest:null,followAt:null,followStatus:confirmedStatus,blocked:''}:{}),
+              ...(wf.follow?{lastFollowAt:sentAt,followCount:(prospect.get('followCount')||0)+1,
+                ...(same?{promisedFor:null}:{}),...(wf.follow==='reopen'?{reopenedFor:wf.replyId}:{})}:
+                {lastResponseAt:sentAt,...(prospect.get('documentNotice')===wf.notice?{documentNotice:null}:{})})});
+          }else if(wf.replyId)tx.update(itemRef,{lastResponseAt:sentAt,awaitingWindow:false});
+          if(wf.contractId){
+            const request=!prospect.get('rlv') && !wf.renew;
+            tx.update(itemRef,{contractPending:false,renewPending:false,contractStatus:confirmedStatus,
+              contractSentAt:sentAt,contractDraftId:wf.contractId,...(wf.renew?{renewedAt:sentAt}:{}),
+              ...(request?{rlv:'requested',rlvAt:sentAt}:{}),replyState:confirmedStatus});
+            tx.set(favoriteRef(db,job.agencyId,wf.listingId),
+              {whatsappDraftSentAt:sentAt,...(request?{whatsappRlv:'requested'}:{})},{merge:true});
+          }
+        }
         tx.update(row.ref, { status: confirmedStatus, externalId, acceptedAt: sentAt, ...(confirmedStatus === 'failed' && existing.data()?.pendingError ? { error: existing.data()?.pendingError } : {}) });
         tx.set(db.collection('communicationSearchJobs').doc(stableId(job.conversationId, row.id)), { agencyId: job.agencyId, conversationId: job.conversationId, messageId: row.id, status: 'queued', updatedAt: sentAt });
       });
@@ -331,7 +465,7 @@ export async function drainOutbound(db: Firestore) {
     } catch (error) {
       // Once a request may have reached Meta, preserve the reservation and never automatically resend.
       const rejectedByMeta = error instanceof MetaGraphError && error.providerStatus >= 400 && error.providerStatus < 500 && error.providerStatus !== 429;
-      const status = attempted && !rejectedByMeta ? 'unknown' : 'failed';
+      const status = attempted && !rejectedByMeta && !(error instanceof ProviderRejected) ? 'unknown' : 'failed';
       const message = error instanceof Error ? error.message : 'Trimiterea a eșuat.';
       if (error instanceof MetaGraphError && error.providerStatus === 401) {
         await agencyCollection(db, job.agencyId, 'channelConnections').doc(job.connectionId).update({

@@ -3,6 +3,7 @@ import { adminDb } from '@/firebase/admin';
 import { secretMatches, stableId } from '@/lib/communications/crypto';
 import { isExternalSocialEcho, normalizeWebhookSafely } from '@/lib/communications/normalize';
 import { agencyCollection, ingestMessage, migrateStoria, nowIso } from '@/lib/communications/server';
+import { drainProspecting } from '@/lib/communications/prospecting/worker';
 import { drainOutbound } from '@/lib/communications/outbound';
 import { drainViewingReplies } from '@/lib/communications/viewing-confirmation';
 import { drainSearch } from '@/lib/communications/search';
@@ -109,6 +110,8 @@ export async function POST(request: NextRequest) {
       await row.ref.update({ status: attempts >= 5 ? 'failed' : 'queued', attempts, error: error instanceof Error ? error.message : 'Procesare eșuată' });
     }
   }
+  try { await drainProspecting(adminDb); await adminDb.collection('communicationWorkerProgress').doc('prospecting').set({at:Date.now()}); }
+  catch { stageErrors.push({error:'Prospectare WhatsApp indisponibilă.'}); }
   const results = await Promise.allSettled([drainOutbound(adminDb), drainSearch(adminDb), drainSocial(adminDb)]);
   results.push(...await Promise.allSettled([drainViewingReplies(adminDb)]));
   return NextResponse.json({ webhookEvents: rows.size, workers: [...stageErrors, ...results.map(r => r.status === 'fulfilled' ? { completed: r.value } : { error: r.reason instanceof Error ? r.reason.message : 'Worker failed' })] });

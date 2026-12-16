@@ -1,8 +1,9 @@
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { listingRef, favoriteRef } from './prospecting/isolation';
 import { prospectOwner } from '@/lib/crm/prospect';
 import { normalizeRomanianPhone } from '@/lib/owner-listings/phone';
 import type { Actor, Conversation } from './model';
-import { agencyCollection, CommunicationError } from './server';
+import { CommunicationError } from './server';
 
 // Keep the prospect binding through quote, queue and dispatch. Conversation
 // assignment alone does not reflect a later reassignment of the source prospect.
@@ -11,8 +12,8 @@ export async function assertProspectingRecipient(db: Firestore, actor: Actor, co
   const ids = [...new Set([listingId, conversation.ownerListingId].filter((id): id is string => Boolean(id)))];
   for (const id of ids) {
     if (!/^[a-zA-Z0-9_.:-]+$/.test(id)) throw new CommunicationError('Referința prospectului este invalidă.', 400);
-    const ref = agencyCollection(db, actor.agencyId, 'ownerListingFavorites').doc(id);
-    const sourceRef = db.collection('ownerListings').doc(id);
+    const ref = favoriteRef(db,actor.agencyId,id);
+    const sourceRef = listingRef(db,actor.agencyId,id);
     const [favorite, source] = await Promise.all([tx ? tx.get(ref) : ref.get(), tx ? tx.get(sourceRef) : sourceRef.get()]);
     const row = favorite.data();
     const canonical = source.data()?.publicationStatus === 'ready' && source.data()?.isCanonical === true ? source.data() : undefined;

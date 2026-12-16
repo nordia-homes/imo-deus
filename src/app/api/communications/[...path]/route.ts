@@ -8,6 +8,7 @@ import { searchMessages } from '@/lib/communications/search';
 import { commentInteraction, createSocialPost, diagnoseSocialPost, postInteraction, propertyImageUrls, publishDraft, removePublishedSocialPost } from '@/lib/communications/social';
 import { stableId } from '@/lib/communications/crypto';
 import { syncConversation } from '@/lib/communications/sync';
+import { whatChimpTemplates } from '@/lib/communications/prospecting/whatchimp';
 import { bodyParameterCount, listWhatsAppTemplates, createWhatsAppTemplate } from '@/lib/communications/templates';
 import { assertWhatsAppAccess, whatsappAppId } from '@/lib/communications/whatsapp-config';
 export const runtime = 'nodejs';
@@ -46,11 +47,11 @@ async function handle(request: NextRequest, route: RouteContext) {
     } else if (resource === 'templates' && id && request.method === 'POST') {
       assertWhatsAppAccess(actor);
       const { connection, token } = await connectionToken(db, actor, id, 'templates');
-      if (connection.channel !== 'whatsapp' || connection.appId !== whatsappAppId()) throw new CommunicationError('Reconectează numărul la aplicația WhatsApp curentă.', 409);
+      if (connection.provider === 'whatchimp' || connection.channel !== 'whatsapp' || connection.appId !== whatsappAppId()) throw new CommunicationError('Reconectează numărul la aplicația WhatsApp curentă.', 409);
       result = await createWhatsAppTemplate(connection.parentId || '', token, body);
     } else if (resource === 'templates' && id && isRead) {
       const { connection, token } = await connectionToken(db, actor, id, 'templates');
-      const templates = await listWhatsAppTemplates(connection.parentId || '', token);
+      const templates = connection.provider === 'whatchimp' ? await whatChimpTemplates(connection.externalId, token) : await listWhatsAppTemplates(connection.parentId || '', token);
       result = { data: templates.map(template => ({ ...template, bodyParameterCount: bodyParameterCount(template), sendable: bodyParameterCount(template) !== null })) };
     } else if (resource === 'connections' && id && request.method === 'DELETE') {
       const ref = agencyCollection(db, actor.agencyId, 'channelConnections').doc(id); const existing = await ref.get();

@@ -169,6 +169,7 @@ export async function connectionToken(db: Firestore, actor: Pick<Actor, 'agencyI
   const [row, secret] = await Promise.all([agencyCollection(db, actor.agencyId, 'channelConnections').doc(id).get(), db.collection('communicationSecrets').doc(id).get()]);
   const connection = row.data() as Connection | undefined;
   if (!connection || connection.status !== 'connected' || secret.data()?.agencyId !== actor.agencyId) throw new CommunicationError('Conexiunea nu mai este activă.', 409);
+  if (connection.provider === 'whatchimp' && capability === 'media') throw new CommunicationError('Media indisponibilă pentru WhatChimp.');
   if (secret.data()?.tokenExpiresAt && secret.data()!.tokenExpiresAt <= Date.now()) {
     await row.ref.update({ [`capabilities.${capability === 'media' ? 'receive' : capability}`]: { status: 'reconnect_required', reason: 'Autorizarea Meta a expirat. Reconectează contul.' } });
     throw new CommunicationError('Autorizarea Meta a expirat. Reconectează numărul.', 409);

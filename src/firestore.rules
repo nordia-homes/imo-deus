@@ -59,7 +59,7 @@ service cloud.firestore {
     }
 
     function isServerManagedAgencyCollection(collectionId) {
-      return collectionId in ['assistantSessions', 'assistantPlans', 'assistantExecutions', 'assistantDeletedRecords', 'assistantVoiceUsage', 'assistantVoiceTelemetry', 'assistantLocks', 'assistantAutomations', 'assistantNotificationState', 'assistantArtifacts', 'assistantUploads', 'assistantUploadBudgets', 'crmProjectionCheckpoints', 'crmEvents', 'assistantMemory', 'assistantResultSets', 'assistantTelemetry', 'assistantPolicies', 'channelConnections', 'conversations', 'communicationMedia', 'communicationConsents', 'communicationBudgets', 'communicationPropertyShares', 'socialPosts', 'automationRules', 'contactChannelIdentities'] || collectionId == 'tiktokWorkspaceDrafts' ||
+      return collectionId in ['ownerListingFavorites', 'aiOutreachCalls', 'aiOutreachPhoneClaims', 'assistantSessions', 'assistantPlans', 'assistantExecutions', 'assistantDeletedRecords', 'assistantVoiceUsage', 'assistantVoiceTelemetry', 'assistantLocks', 'assistantAutomations', 'assistantNotificationState', 'assistantArtifacts', 'assistantUploads', 'assistantUploadBudgets', 'crmProjectionCheckpoints', 'crmEvents', 'assistantMemory', 'assistantResultSets', 'assistantTelemetry', 'assistantPolicies', 'channelConnections', 'conversations', 'communicationMedia', 'communicationConsents', 'communicationBudgets', 'communicationPropertyShares', 'socialPosts', 'automationRules', 'contactChannelIdentities'] || collectionId == 'tiktokWorkspaceDrafts' ||
              collectionId == 'tiktokStudioProjects' ||
              collectionId == 'tiktokStudioAssets' ||
              collectionId == 'tiktokPostDrafts' ||
@@ -129,6 +129,14 @@ service cloud.firestore {
         allow read: if subcollection in ['messages', 'notes'] && canReadConversation(agencyId, conversationId);
         allow write: if false;
       }
+    }
+    match /agencies/{agencyId}/aiOutreachCalls/{id} {
+      allow read: if isUserInAgency(agencyId);
+      allow write: if false;
+    }
+    match /agencies/{agencyId}/ownerListingFavorites/{id} {
+      allow read: if isUserInAgency(agencyId);
+      allow write: if false;
     }
     match /agencies/{agencyId}/channelConnections/{id} {
       allow read: if isUserInAgency(agencyId);
