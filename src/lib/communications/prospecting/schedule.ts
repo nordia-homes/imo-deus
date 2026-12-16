@@ -6,7 +6,7 @@ import {stableId} from '../crypto';
 import {queueMessage} from '../outbound';
 import {type Settings,inSchedule} from './settings';
 import {followPlan} from './follow';
-import {uploadText} from './collaboration';
+import {resolveOwner} from './owner-dialogue';
 
 export async function intervention(db:Firestore,actor:Actor,item:DocumentReference,reason:string){
   const key=stableId('prospect-alert',item.path,reason);
@@ -52,17 +52,25 @@ export async function scheduleNext(db:Firestore,actor:Actor,item:DocumentReferen
     if(!inWindow && !plan.template)return intervention(db,actor,item,'Lipsește șablonul aprobat pentru revenire după 24 de ore.');
   }
   const requestId=row.followRequest||randomUUID();
+  let text='',costUSD=0;
+  if(inWindow){
+    const event=documentReply?(row.rlv==='complete'?'complete':'partial'):plan!.kind;
+    const latest=event==='complete'?'Releveu verificat complet':event==='partial'?'Releveu parțial':'Revenire permisă · '+event;
+    const result=await resolveOwner(actor,s,latest,{previous:'',decision:row.decision,sent:!!row.contractSentAt,
+      termsAccepted:!!row.termsAcceptedAt,propertyTitle:row.title,rlv:row.rlv},[row.lastReply?'Proprietar: '+row.lastReply:'',row.draft?'Agenție: '+row.draft:''].filter(Boolean),
+      row.summary||'',undefined,{event,missing:row.missing});
+    if(!result.action.reply||result.ai?.verdict!=='OK')return intervention(db,actor,item,result.ai?.reason||'Verifică revenirea.');
+    text=result.action.reply;costUSD=result.costUSD;
+  }
   const claimed=await db.runTransaction(async tx=>{
     const fresh=await tx.get(item);
     if(fresh.get('followRequest')!==row.followRequest || fresh.get('followJob')!==row.followJob ||
        fresh.get('replyId')!==row.replyId || fresh.get('uid')!==actor.uid || fresh.get('documentVersion')!==row.documentVersion ||
        fresh.get('closed') || fresh.get('paused') || fresh.get('human') || fresh.get('excluded'))return false;
-    tx.update(item,{followRequest:requestId});
+    tx.update(item,{followRequest:requestId,reviewedFollow:inWindow?stableId(requestId,text):null,aiCostUSD:(fresh.get('aiCostUSD')||0)+costUSD});
     return true;
   });
   if(!claimed)return;
-  const text=documentReply ? (row.rlv==='complete'?'Mulțumim, am primit planul complet. Semnăm contractul la prima vizionare cu un client prezentat de noi.':
-    'Mulțumim pentru document. Pentru a completa releveul ne mai trebuie '+row.missing+'.'+(s.uploads?' '+uploadText:'')) : plan!.copy;
   const input=inWindow?{requestId,text}:{requestId,template:{name:plan!.template,language:s.language,parameters:[]}};
   await queueMessage(db,actor,chat.id,input,false,{listingId:item.id,revision,version:chat.version,documentVersion:row.documentVersion||0,
     ...(documentReply?{notice}:{follow:plan!.kind,...(expired?{replyId:row.replyId}:{})})});

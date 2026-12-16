@@ -1,3 +1,4 @@
+import './owner-provider-fixture';
 import { Firestore } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import { afterAll,describe,expect,it,vi } from 'vitest';
@@ -152,7 +153,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('full post-acceptance flow
       await item.set(original);
       await pending.update({status:'queued'});
       await drainOutbound(db);
-      expect(messages[1]).toEqual(proposal.replace(terms,'Comisionul agenției este de 2%. '+terms).replace('[DRAFT_PDF]','https://storage.example/draft.pdf?temporary=1'));
+      expect(messages[1]).toEqual(proposal.replace('[DRAFT_PDF]','\n[DRAFT_PDF]').replace(terms,'Comisionul agenției este de 2%. '+terms).replace('[DRAFT_PDF]','https://storage.example/draft.pdf?temporary=1'));
       expect((await item.get()).data()).toMatchObject({decision:'collaborates',contractStatus:'accepted'});
       expect((await root.get()).get('slots')).toEqual(slots);
       await process();await drainOutbound(db);

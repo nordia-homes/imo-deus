@@ -116,6 +116,8 @@ export async function reserveDispatch(db: Firestore, ref: DocumentReference, job
             row.get('followJob')!==ref.id || (row.get('documentVersion')||0)!==wf.documentVersion ||
             (current.get('needsReply') && wf.follow!=='reopen') || row.get('pendingDocument'))
           throw new CommunicationError('Revenire anulată după actualizarea conversației.',409);
+        if(!job.input.template&&(!row.get('reviewedFollow')||row.get('reviewedFollow')!==stableId(job.input.requestId,job.input.text||'')))
+          throw new CommunicationError('Revenirea nu mai are verificarea Terra.',409);
         if(wf.notice){
           if(row.get('documentNotice')!==wf.notice || row.get('decision')!=='collaborates')
             throw new CommunicationError('Document actualizat.',409);
@@ -129,6 +131,9 @@ export async function reserveDispatch(db: Firestore, ref: DocumentReference, job
         return defer(now + 60000);
       if (!job.workflow.replyId && current.get('humanTakeover')) throw new CommunicationError('Conversație preluată.',409);
       if (!job.workflow.follow && job.workflow.replyId) {
+        if(!job.workflow.approved&&!job.workflow.goodbye&&
+          (row.get('ownerAI.verdict')!=='OK'||row.get('reviewedReply')!==stableId(job.workflow.replyId,job.input.text||'')))
+          throw new CommunicationError('Răspunsul nu mai are verificarea Terra.',409);
         if(job.workflow.contractId) {
           const document=await activeDraft(db,{agencyId:job.agencyId,uid:job.uid},tx);
           if(document?.id!==job.workflow.contractId || row.get('decision')!=='collaborates' || assigned.get('collaborationStatus')!=='collaborates' ||

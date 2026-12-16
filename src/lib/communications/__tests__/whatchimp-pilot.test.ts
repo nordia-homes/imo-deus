@@ -1,3 +1,4 @@
+import './owner-provider-fixture';
 import {readFile} from 'node:fs/promises';
 import {inspectPlan,planVerdict} from '../prospecting/rlv';
 import {randomUUID} from 'node:crypto';

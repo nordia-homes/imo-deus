@@ -131,12 +131,12 @@ async function handle(request: Request) {
     const settings=settingsSchema.parse(body.settings);
     const stage=z.enum(['invite','address','conditions','plan']).default('invite').parse(body.stage);
     const contract=stage==='conditions'||stage==='plan';
-    const {action:sample,summary}=await resolveOwner(ctx,settings,text,{previous,decision:stage==='invite'?'pending':'collaborates',
+    const {action:sample,summary,ai,costUSD}=await resolveOwner(ctx,settings,text,{previous,decision:stage==='invite'?'pending':'collaborates',
       sent:contract,termsAccepted:stage==='plan',feeAtProposal:settings.approvedFee,
       address:contract?{city:'brașov',street:'strada exemplu',number:'1',unit:'2'}:undefined,
       propertyTitle:String(body.property||''),apartment:/apartament|garsonier|studio/i.test(String(body.property)),attachment:Boolean(body.attachment)},['Agenție: '+previous,'Proprietar: '+text],
       'Simulare · '+z.string().max(200).default('').parse(body.property));
-    return {...sample,summary,reply:sample.reply.replace(contractMarker,'[link PDF de test]').replace(uploadMarker,'[încărcare de test]'),approved:!sample.transfer && Boolean(sample.reply)};
+    return {...sample,summary,ai,costUSD,reply:sample.reply.replace(contractMarker,'[link PDF de test]').replace(uploadMarker,'[încărcare de test]'),approved:!sample.transfer && Boolean(sample.reply)};
   }
   if ((action==='save' && body.settings?.uploads || action==='pause' && body.paused===false && (await root.get()).get('settings.uploads')) && !await planScannerReady())
     throw new CommunicationError('ClamAV nu răspunde pe server. Verifică serviciul sau dezactivează încărcarea privată a releveelor.',503);

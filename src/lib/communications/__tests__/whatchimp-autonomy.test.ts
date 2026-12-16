@@ -1,3 +1,4 @@
+import './owner-provider-fixture';
 import {followPlan,promiseDate,stage,reminderCopy} from '../prospecting/follow';
 import {scheduleNext} from '../prospecting/schedule';
 import {drainOutbound} from '../outbound';
@@ -17,7 +18,7 @@ import { whatChimpContent,syncWhatChimp } from '@/lib/communications/prospecting
 import { reviewReply } from '@/lib/communications/prospecting/jarvis';
 import { runAgency } from '@/lib/communications/prospecting/worker';
 import { seal,stableId } from '@/lib/communications/crypto';
-import { OpenAIAdapter } from '@/lib/ai-assistant/provider';
+import {OwnerClient as OpenAIAdapter} from '../prospecting/owner-client';
 import { ingestMessage } from '@/lib/communications/server';
 import { pipeline } from '@/lib/communications/prospecting/report';
 vi.mock('@/lib/firebase-app-hosting',()=>({requireAgencyUserFromBearerToken:vi.fn()}));

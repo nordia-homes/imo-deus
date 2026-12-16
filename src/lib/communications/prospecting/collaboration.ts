@@ -19,7 +19,15 @@ export const documentQuestion='Ne puteți trimite releveul proprietății?';
 export const reopenQuestion='Putem continua aici discuția despre documentele pentru colaborare?';
 
 export function clearQuestion(text:string) {
-  const parts=plainText(text).split('?');
+  const t=plainText(text);
+  // A single, unambiguous written confirmation can also be the invitation.
+  const confirm='daca sunteti de acord cu aceasta colaborare, va rog sa mi confirmati printr un raspuns la acest mesaj.';
+  if(!t.includes('?')&&t.includes(confirm)){
+    const [before,after,...again]=t.split(confirm);
+    return !again.length&&!/\b(?:confirmati|raspundeti|spuneti|trimiteti|acceptati|sunteti de acord|daca doriti|va rog|scrieti|contactati|programare)\b/.test(before)
+      &&(!after.trim()||/^(?:pentru transparenta totala, \*?comisionul nostru este de [^.!?]+\.\s*)?(?:va multumesc pentru timpul acordat si astept raspunsul dvs\.)?$/.test(after.trim()));
+  }
+  const parts=t.split('?');
   if(parts.length!==2 || parts[1].trim()) return false;
   const ask=parts[0].split(/[.!]/).at(-1)?.trim() || '';
   // Only an invitation to this agency. Questions about existing arrangements are never consent.
