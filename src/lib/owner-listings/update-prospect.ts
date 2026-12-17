@@ -180,12 +180,14 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
   const connection = olxUrl
     ? await getAgentOlxConnection(context.adminDb, context.agencyId, context.uid)
     : null;
+  const local=olxUrl||publi24Url?!!(await context.adminDb.collection('ownerListingImoradarConnections').doc(
+    createHash('sha256').update(context.agencyId+':'+context.uid).digest('hex')).get()).get('localPhones'):false;
   const existingPhone = normalizeRomanianPhone(existing.ownerPhone) ||
     (!olxUrl && !publi24Url ? normalizeRomanianPhone(listing.ownerPhone) : '');
   const hasPhone = /^0[237]\d{8}$/.test(existingPhone);
   const phoneExtractionStatus = hasPhone
     ? 'available'
-    : olxUrl
+    : local?'queued':olxUrl
       ? connection?.status === 'connected'
         ? 'queued'
         : 'awaiting_connection'
@@ -194,7 +196,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
         : origin.needsOriginalLink ? 'missing_link' : 'not_required';
   const phoneExtractionMessage = hasPhone
     ? 'Numarul proprietarului este disponibil.'
-    : olxUrl
+    : local?'Deschide Proprietăți adăugate în Desktop pentru preluarea locală.':olxUrl
       ? connection?.status === 'connected'
         ? 'Anuntul a fost adaugat in coada de preluare OLX.'
         : 'Conecteaza contul OLX pentru preluarea automata a numarului.'
@@ -246,7 +248,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
     { merge: true }
   );
 
-  if (olxUrl && !hasPhone) {
+  if (olxUrl && !hasPhone && !local) {
     await upsertProspectingOlxPhoneQueueEntry({
       adminDb: context.adminDb,
       agencyId: context.agencyId,
@@ -258,7 +260,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
       forceRetry: body.action === 'retry',
     });
   }
-  if (publi24Url && !hasPhone) {
+  if (publi24Url && !hasPhone && !local) {
     await upsertPubli24ProspectingPhoneQueueEntry({
       adminDb: context.adminDb,
       agencyId: context.agencyId,

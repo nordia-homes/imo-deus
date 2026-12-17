@@ -36,6 +36,8 @@ export async function upsertProspectingOlxPhoneQueueEntry(input: {
 }) {
   const timestamp = nowIso();
   const targetDb = input.adminDb || primaryAdminDb;
+  const local=await targetDb.collection('ownerListingImoradarConnections').doc(getProspectingQueueId(input.agencyId,input.requestedByUid)).get();
+  if(local.get('localPhones')===true)return;
   const queueRef = targetDb
     .collection(OLX_PHONE_QUEUE_COLLECTION)
     .doc(getProspectingQueueId(input.agencyId, input.listingId));
@@ -235,6 +237,12 @@ export async function drainNextOlxPhoneQueueItem(): Promise<OlxPhoneDrainResult>
       };
     }
 
+    const profile=await primaryAdminDb.collection('ownerListingImoradarConnections').doc(
+      getProspectingQueueId(job.entry.agencyId,job.entry.requestedByUid)).get();
+    if(profile.get('localPhones')===true){
+      await queueRef.update({status:'cancelled',updatedAt:nowIso(),lockedAt:FieldValue.delete(),lockedBy:FieldValue.delete(),error:'Preluare locală în Desktop.'});
+      return {status:'skipped',queueId:job.id,listingId:job.entry.listingId,attempts:job.entry.attempts,reason:'Preluare locală în Desktop.'};
+    }
     const favoriteSnapshot = await favoriteRef.get();
     if (!favoriteSnapshot.exists || favoriteSnapshot.data()?.isFavoriteActive === false) {
       await queueRef.set(

@@ -46,6 +46,8 @@ type ConnectionPayload = {
 };
 
 export function OlxConnectionBanner({ adminClassic = false }: { adminClassic?: boolean }) {
+  const [local,setLocal]=useState(false);
+  useEffect(()=>setLocal(!!window.imodeusDesktop?.localPhone),[]);
   const { user } = useUser();
   const { toast } = useToast();
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
@@ -160,6 +162,9 @@ export function OlxConnectionBanner({ adminClassic = false }: { adminClassic?: b
     }
   };
 
+  if(local)return <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
+    <div><strong>Telefoane pe acest calculator</strong><p className="text-sm">Verifică anunțurile și conectează conturile direct în ImoDeus Desktop.</p></div>
+    <a className="rounded-xl bg-emerald-800 px-4 py-2 font-semibold text-white" href="/owner-listings/prospecting/whatsapp?localPhones=olx">Conectează OLX local</a></div>;
   const isConnected = status === 'connected';
   const needsReconnect = status === 'expired' || status === 'error';
   const Icon = isConnected

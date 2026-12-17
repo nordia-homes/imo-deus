@@ -26,16 +26,16 @@ export function originalPortal(listing: DocumentData) {
   return portalName(label);
 }
 
-export function phoneListingUrl(listing: DocumentData, portal:'olx'|'publi24') {
+export function phoneListingUrl(listing: DocumentData, portal:'olx'|'publi24'|'anuntul') {
   const direct=listing.source===portal;
-  if(!direct && clean(listing.originSourceLabel) && originalPortal(listing).toLowerCase()!==portal)return '';
+  if(!direct && clean(listing.originSourceLabel) && originalPortal(listing).toLowerCase().replace(/\.ro$/,'')!==portal)return '';
   for(const candidate of [direct?listing.link:null, listing.originSourceUrl, listing.sourceUrl]){
     try {
       const url=new URL(candidate);
       if(url.protocol!=='https:' || url.username || url.password || url.port ||
         !(url.hostname===portal+'.ro'||url.hostname.endsWith('.'+portal+'.ro')))continue;
       // A portal homepage or a search page cannot identify the owner.
-      if(portal==='olx'? /\/oferta\/[^/]+/i.test(url.pathname): /\/anunt(?:uri)?\/.+\.html\/?$/i.test(url.pathname))
+      if(portal==='anuntul'?/^\/anunt-[^/]+-[a-z\d]{4,}\/?$/i.test(url.pathname):portal==='olx'? /\/oferta\/[^/]+/i.test(url.pathname): /\/anunt(?:uri)?\/.+\.html\/?$/i.test(url.pathname))
         return url.href;
     } catch { /* Try the next candidate. */ }
   }
@@ -44,8 +44,8 @@ export function phoneListingUrl(listing: DocumentData, portal:'olx'|'publi24') {
 
 export function listingOrigin(listing:DocumentData) {
   const portalLabel=originalPortal(listing);
-  const portal=portalLabel.toLowerCase();
-  const needsOriginalLink=listing.source==='imoradar24' && (portal==='olx'||portal==='publi24') && !phoneListingUrl(listing,portal);
+  const portal=portalLabel.toLowerCase().replace(/\.ro$/,'');
+  const needsOriginalLink=listing.source==='imoradar24' && (portal==='olx'||portal==='publi24'||portal==='anuntul') && !phoneListingUrl(listing,portal);
   return {portalLabel,needsOriginalLink,...summaryFacts(listing)};
 }
 
@@ -58,7 +58,7 @@ export async function prospectOrigins(db:Firestore, docs:QueryDocumentSnapshot[]
   for(const doc of docs) {
     const row=doc.data();
     result.set(doc.id,row.portalLabel?{portalLabel:row.portalLabel,needsOriginalLink:!!row.needsOriginalLink,...summaryFacts(row)}:listingOrigin(row));
-    if(!row.test && (!row.portalLabel||row.rooms===undefined||row.needsOriginalLink))missing.push(doc);
+    if(!row.test && (!row.portalLabel||row.rooms===undefined||row.needsOriginalLink||row.portalLabel==='Anuntul.ro'))missing.push(doc);
   }
   for(let i=0;i<missing.length;i+=200){
     const refs=missing.slice(i,i+200).map(d=>db.collection('ownerListings').doc(d.id));

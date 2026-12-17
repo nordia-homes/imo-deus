@@ -78,12 +78,12 @@ export async function imoradarAccount(db:Firestore,a:Agent,operation:string){
 }
 
 export function checkedDestination(destination:string,provider:string){
-  if(!['olx','publi24'].includes(provider))return '';
+  if(!['olx','publi24','anuntul'].includes(provider))return '';
   try{
     const url=new URL(destination);
     if(![provider+'.ro','www.'+provider+'.ro'].includes(url.hostname))return '';
     url.search='';url.hash='';
-    return phoneListingUrl({source:provider,link:url.href},provider as 'olx'|'publi24');
+    return phoneListingUrl({source:provider,link:url.href},provider as 'olx'|'publi24'|'anuntul');
   }catch{return '';}
 }
 async function locate(page:Page,offer:string,provider:string):Promise<{url?:string;error?:string;expired?:boolean}>{
@@ -116,12 +116,12 @@ async function locate(page:Page,offer:string,provider:string):Promise<{url?:stri
   }finally{await page.unrouteAll({behavior:'wait'});}
 }
 
-function eligible(row:DocumentData|undefined,uid:string){
-  return row&&row.uid===uid&&!row.test&&row.source==='imoradar24'&&row.addedToProspects&&
+export function eligible(row:DocumentData|undefined,uid:string,direct=false){
+  return row&&row.uid===uid&&!row.test&&(row.source==='imoradar24'||direct&&['olx','publi24','anuntul'].includes(row.source))&&row.addedToProspects&&
     !row.removedFromQueue&&!row.directCallAt&&!row.paused&&!row.human&&!row.taken&&!row.closed&&!row.excluded&&!row.jobId&&
     !row.acceptedAt&&!row.phone&&(!row.decision||row.decision==='pending');
 }
-function contactAllowed(f:DocumentData|undefined,uid:string){
+export function contactAllowed(f:DocumentData|undefined,uid:string){
   return !!f?.isFavoriteActive&&f.phoneExtractionRequestedBy===uid&&!f.ownerPhone&&!f.collaborationStatus&&
     !f.takenByAgentId&&!f.aiDoNotCall&&(!f.whatsappAgentId||f.whatsappAgentId===uid);
 }
@@ -195,18 +195,19 @@ export async function resolveNextImoradar(db:Firestore){
 }
 
 // The desktop keeps its browser profile locally. The CRM receives only the public offer URL.
-export async function desktopKey(db:Firestore,a:Agent){
+export async function desktopKey(db:Firestore,a:Agent,phones=false){
   await member(db,a);
   const ref=profileRef(db,a);
   return db.runTransaction(async tx=>{
-    const current=(await tx.get(ref)).get('desktopKey');
+    const snap=await tx.get(ref),current=snap.get('desktopKey');
+    if(phones&&!snap.get('localPhones'))tx.set(ref,{localPhones:true},{merge:true});
     if(current)return {key:current};
     const key=randomUUID().replaceAll('-','')+randomUUID().replaceAll('-','');
     tx.set(ref,{uid:a.uid,agencyId:a.agencyId,desktopKey:key},{merge:true});
     return {key};
   });
 }
-export async function attachOriginal(db:Firestore,a:Agent,id:string,raw:string,mode:'desktop'|'manual'){
+export async function attachOriginal(db:Firestore,a:Agent,id:string,raw:string,mode:'desktop'|'manual'|'local'){
   const item=db.collection('whatsappProspecting').doc(a.agencyId).collection('items').doc(id);
   const favorite=db.collection('agencies').doc(a.agencyId).collection('ownerListingFavorites').doc(id);
   const record=await db.runTransaction(async tx=>{
@@ -215,7 +216,7 @@ export async function attachOriginal(db:Firestore,a:Agent,id:string,raw:string,m
       !l.exists||l.get('link')!==row.get('link')||!imoradarOffer(l.get('link'))||l.get('publicationStatus')!=='ready'||
       l.get('ownerType')!=='owner'||!l.get('isCanonical')||l.get('source')!=='imoradar24'||row.get('originalLink'))
       throw new CommunicationError('Oferta nu mai este disponibilă pentru preluare sau aparține altui agent.',409);
-    const provider=originalPortal(l.data()!).toLowerCase();
+    const provider=originalPortal(l.data()!).toLowerCase().replace(/\.ro$/,'');
     const url=checkedDestination(raw,provider);
     if(!url)throw new CommunicationError('Adresa trebuie să fie linkul direct al anunțului de pe '+originalPortal(l.data()!)+'. Verifică sursa și proprietatea.',400);
     const note='Link confirmat. Se preia numărul de telefon.';
@@ -223,6 +224,7 @@ export async function attachOriginal(db:Firestore,a:Agent,id:string,raw:string,m
     tx.update(favorite,{phoneExtractionStatus:'queued',phoneExtractionMessage:note});
     return {url,provider,name:f.get('phoneExtractionRequestedByName')||'Agent',title:l.get('title')||''};
   });
+  if(mode==='local'||record.provider==='anuntul')return {queued:true};
   const enqueue=record.provider==='olx'?upsertProspectingOlxPhoneQueueEntry:upsertPubli24ProspectingPhoneQueueEntry;
   try{
     await enqueue({adminDb:db,agencyId:a.agencyId,requestedByUid:a.uid,requestedByName:record.name,

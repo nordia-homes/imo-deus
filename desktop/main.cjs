@@ -922,6 +922,7 @@ app.on('window-all-closed', () => {
 });
 
 ipcMain.handle('desktop:is-desktop', async () => true);
+require('./phone-local.cjs').registerPhones(()=>mainWindow);
 require('./imoradar-local.cjs').registerImoradar(()=>mainWindow);
 ipcMain.handle('oauth:open', async (_event, input) => openOAuthWindow(input));
 ipcMain.handle('notifications:consume-pending-navigation', async () => {

@@ -20,6 +20,7 @@ import { defaults, fields, portal, localTime, type Settings } from '@/lib/commun
 import type { Connection } from '@/lib/communications/model';
 
 import {initialDesign,buttonLabels,draftSchema,designError,sampleKeys,type ButtonKind,type Design,type Draft} from '@/lib/communications/prospecting/template-design';
+import {LocalPhones} from '@/components/owner-listings/LocalPhones';
 import {ImoradarConnect} from '@/components/owner-listings/ImoradarConnect';
 import {DoorOpen,Maximize2,CalendarDays,Bath,UserRoundCheck,ArrowUp,Copy,Type,Phone,Save,Upload,Image as ImageIcon,Video,Trash2,CheckCheck,Reply,Plus} from 'lucide-react';
 type Row = {
@@ -749,7 +750,8 @@ function Configuration({data,run,area,selectArea,busy}:{data:Data;run:Run;area:s
 
 
 
-const rowStatus=(r:Row)=>r.taken?'Preluat':r.decision==='does_not_collaborate'?'Nu colaborează':r.decision==='collaborates'&&r.paused?'Colaborează':r.excluded?'Exclus':r.paused?'Suspendat':r.human?'De preluat':r.closed?'Închis':r.rlv?rlvLabels[r.rlv]:r.termsAcceptedAt?'Condiții acceptate':r.contractSentAt?'Așteaptă acordul':r.addressComplete?'Adresă primită':r.decision==='collaborates'?'Așteaptă adresa':states[r.state]||r.state;
+const phoneLabels:Record<string,string>={source_review:'Verifică sursa',missing_link:'Lipsește linkul',awaiting_connection:'Conectare necesară',local_login:'Autentificare necesară',local_attention:'Confirmare pe portal',local_challenge:'Verificare manuală',local_busy:'Profil deschis',local_missing:'Telefon neafișat',local_ambiguous:'Verifică numerele',local_mismatch:'Verifică anunțul',local_unavailable:'Anunț indisponibil',local_temporary:'Portal indisponibil',local_processing:'Verificare locală',unavailable:'Telefon indisponibil',failed:'Verificare nereușită',retrying:'Reîncercare programată'};
+const rowStatus=(r:Row)=>!r.taken&&!r.phone&&!r.acceptedAt&&!r.directCallAt&&!r.excluded&&!r.closed&&!r.paused&&phoneLabels[r.phoneStatus||'']?phoneLabels[r.phoneStatus!]:r.taken?'Preluat':r.decision==='does_not_collaborate'?'Nu colaborează':r.decision==='collaborates'&&r.paused?'Colaborează':r.excluded?'Exclus':r.paused?'Suspendat':r.human?'De preluat':r.closed?'Închis':r.rlv?rlvLabels[r.rlv]:r.termsAcceptedAt?'Condiții acceptate':r.contractSentAt?'Așteaptă acordul':r.addressComplete?'Adresă primită':r.decision==='collaborates'?'Așteaptă adresa':states[r.state]||r.state;
 const inboxLink=(r:Row)=>'/inbox?conversationId='+encodeURIComponent(r.conversationId||'');
 const contactDate=(r:Row)=>r.directCallAt||r.acceptedAt;
 function Facts({r,extended=false}:{r:Row;extended?:boolean}){
@@ -853,9 +855,9 @@ function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>voi
       <strong>Link direct · {r.portalLabel}</strong>
       <p>Conectează Imoradar24 din bara paginii sau deschide anunțul, autentifică-te și apasă „Vezi anunțul pe {r.portalLabel}”. Verifică proprietatea și lipește aici adresa finală din browser.</p>
       <input type="url" aria-label="Link direct al anunțului" className={style} value={original} placeholder="https://…" onChange={e=>editLink(e.target.value)}/>
-      <button className={primary} disabled={!original.trim()} onClick={()=>{if(window.confirm('Confirmi că este aceeași proprietate și același proprietar?'))void run('originalLink',{mode:'manual',id:r.id,link:original});}}>Salvează și preia telefonul</button>
+      <button className={primary} disabled={!original.trim()} onClick={()=>{if(window.confirm('Confirmi că este aceeași proprietate și același proprietar?'))void run('originalLink',{mode:window.imodeusDesktop?.localPhone?'local':'manual',id:r.id,link:original});}}>Salvează și preia telefonul</button>
     </div>}
-    {r.reason&&<p className="text-sm text-amber-700 dark:text-amber-400">{r.reason}</p>}
+    {r.reason&&!r.phoneInfo&&<p className="text-sm text-amber-700 dark:text-amber-400">{r.reason}</p>}
     {r.acceptedAt&&<ol className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 text-xs sm:px-5">
       {([['Invitație',r.acceptedAt],['Colaborare',r.decision==='collaborates'],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done],i)=>
       <li key={label} className={'inline-flex items-center gap-1.5 '+(done?'font-medium text-teal-700 dark:text-teal-300':'text-muted-foreground')}><span className={'grid size-5 place-items-center rounded-full text-[11px] '+(done?'bg-teal-600 text-white':'bg-muted')}>{done?<Tick size={12}/>:i+1}</span>{label}</li>)}</ol>}
@@ -1025,6 +1027,7 @@ export default function ProspectingWhatsApp() {
     <div className="wp-status">
       <span><i data-ok={!!connected}/>{connected?'WhatChimp conectat':data.manager?'Conectare în așteptare':s.agencyName||'Contul agenției'}</span>
       <ImoradarConnect refresh={refresh} rows={data.items} uid={data.uid}/>
+      <LocalPhones refresh={refresh} rows={data.items} uid={data.uid}/>
       {!data.deliveryAllowed&&<span className="wp-locked"><LockKeyhole size={13}/>Expedieri blocate</span>}
       <button aria-expanded={limits} onClick={()=>limitsOpen(!limits)}><Clock3 size={15}/>{data.used} / {s.hourly} proprietari pe oră · {s.paused?'În pauză':'Activ'} <SlidersHorizontal size={14}/></button>
         {(!s.paused||data.deliveryAllowed)&&<>

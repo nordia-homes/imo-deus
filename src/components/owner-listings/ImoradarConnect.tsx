@@ -40,9 +40,9 @@ export function ImoradarConnect({refresh,rows,uid}:{refresh:()=>Promise<unknown>
   }
   useEffect(()=>{
     const bridge=window.imodeusDesktop?.imoradarLocal;
-    if(!local||!bridge||!key.current||syncing.current||connected)return;
+    if(!local||!bridge||!key.current||syncing.current||connected||document.hidden)return;
     const batch=rows.filter(r=>r.uid===uid&&!r.test&&r.source==='imoradar24'&&!r.phone&&!r.paused&&!r.excluded&&!r.acceptedAt&&!r.directCallAt&&!r.originalLink&&
-      !!r.link&&['missing_link','source_review'].includes(r.phoneStatus||'')&&['olx','publi24'].includes(r.portalLabel?.toLowerCase()||'')&&!attempts.current.has(r.id)).slice(0,3);
+      !!r.link&&['missing_link','source_review'].includes(r.phoneStatus||'')&&['olx','publi24','anuntul'].includes(r.portalLabel?.toLowerCase().replace(/\.ro$/,'')||'')&&!attempts.current.has(r.id)).slice(0,3);
     if(!batch.length)return;
     const sessionKey=key.current;
     syncing.current=true;
@@ -52,15 +52,17 @@ export function ImoradarConnect({refresh,rows,uid}:{refresh:()=>Promise<unknown>
         if(key.current!==sessionKey)break;
         attempts.current.add(row.id);
         try{
-          const answer=await bridge({key:sessionKey,operation:'resolve',offer:row.link,provider:row.portalLabel?.toLowerCase()});
+          const answer=await bridge({key:sessionKey,operation:'resolve',offer:row.link,provider:row.portalLabel?.toLowerCase().replace(/\.ro$/,'')});
           if(!answer.connected){activate(false);warn('Sesiunea locală a expirat. Reconectează Imoradar24.');break;}
           if(answer.url&&key.current===sessionKey){
-            await api('prospecting','POST',{action:'originalLink',mode:'desktop',id:row.id,link:answer.url});saved++;
+            await api('prospecting','POST',{action:'originalLink',mode:window.imodeusDesktop?.localPhone?'local':'desktop',id:row.id,link:answer.url});saved++;
+          }else if(answer.reason&&key.current===sessionKey){
+            await api('prospecting','POST',{action:'localPhone',operation:'review',id:row.id,reason:answer.reason});
           }
         }catch{warn('Unele linkuri necesită verificare manuală în fișă.');}
       }
       setResult('Ultima verificare locală · '+saved+' linkuri confirmate din '+batch.length+'.');
-      if(saved)await refresh();
+      await refresh();
     })().catch(()=>warn('Reîncearcă sincronizarea locală.')).finally(()=>{syncing.current=false;});
   },[rows,local,connected,uid,api,refresh]);
   useEffect(()=>{
@@ -95,9 +97,9 @@ export function ImoradarConnect({refresh,rows,uid}:{refresh:()=>Promise<unknown>
         <button disabled={busy} className="wa-btn wa-primary" onClick={()=>localAction(waiting?'confirm':'start')}>{waiting?'Am terminat conectarea':'Conectează local'}</button>
         {waiting&&<button className="wa-btn" onClick={()=>localAction('start')}>Redeschide</button>}</>}</div>{result&&<small>{result}</small>}</div>}
         {!view&&!local&&<><h3>{connected?'Cont conectat':'Conectare în cloud'}</h3>
-        {!desktop&&!connected&&<p>Pentru conectare locală fără minute Browserbase, folosește ImoDeus Desktop 0.1.14. Poți și să introduci linkul direct din „Vezi fișa”.</p>}
+        {!desktop&&!connected&&<p>Pentru conectare locală fără minute Browserbase, folosește ImoDeus Desktop 0.1.15. Poți și să introduci linkul direct din „Vezi fișa”.</p>}
         <p>Autentifică-te direct pe Imoradar24 în fereastra Browserbase. Profilul cloud îți aparține doar ție. ImoDeus nu îți cere parola.</p>
-        <p>După confirmare, ImoDeus verifică automat anunțurile tale existente și viitoare, apoi caută numerele prin OLX sau Publi24. Pentru OLX, conectează și contul din „Anunțuri proprietari”.</p>
+        <p>După confirmare, ImoDeus verifică automat anunțurile tale existente și viitoare, apoi caută numerele prin OLX sau Publi24. În Desktop poți folosi și „Telefoane locale”.</p>
         {info&&<p role="status">{info}</p>}</>}
         {view&&<iframe className="pd-frame" title="Autentificare Imoradar24" src={view} referrerPolicy="no-referrer" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"/>}
         {error&&<p role="alert">{error}</p>}

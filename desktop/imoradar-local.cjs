@@ -11,7 +11,7 @@ function destination(raw,provider){
   try{
     const u=new URL(raw);
     if(u.protocol!=='https:'||u.port||u.username||u.password||![provider+'.ro','www.'+provider+'.ro'].includes(u.hostname))return '';
-    if(!(provider==='olx'?/\/oferta\/[^/]+/i.test(u.pathname):/\/anunt(?:uri)?\/.+\.html\/?$/i.test(u.pathname)))return '';
+    if(!(provider==='anuntul'?/^\/anunt-[^/]+-[a-z\d]{4,}\/?$/i.test(u.pathname):provider==='olx'?/\/oferta\/[^/]+/i.test(u.pathname):/\/anunt(?:uri)?\/.+\.html\/?$/i.test(u.pathname)))return '';
     return u.origin+u.pathname;
   }catch{return '';}
 }
@@ -68,7 +68,7 @@ function registerImoradar(main){
       state={profile,active:false};profiles.set(id,state);
     }
     const {profile}=state;
-    if(operation==='status')return {connected:state.active};
+
     if(operation==='disconnect'){
       state.active=false;
       if(state.win&&!state.win.isDestroyed())state.win.destroy();
@@ -86,19 +86,28 @@ function registerImoradar(main){
       const res=await profile.fetch(link,{credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(14000)});
       return res.ok?readPage(await res.text()):null;
     };
+    if(operation==='status'){
+      if(!state.active&&!state.checked){
+        state.checked=true;
+        state.active=(await load(site+'/').catch(()=>null))?.auth?.authenticated===true;
+      }
+      return {connected:state.active};
+    }
     if(operation==='confirm'){
       state.active=(await load(site+'/'))?.auth?.authenticated===true;
       if(state.active&&state.win&&!state.win.isDestroyed())state.win.close();
       return {connected:state.active};
     }
-    if(!state.active||operation!=='resolve'||!['olx','publi24'].includes(provider))return {connected:false};
+    if(!state.active||operation!=='resolve'||!['olx','publi24','anuntul'].includes(provider))return {connected:false};
     const url=new URL(offer);
     const listingId=url.pathname.match(/^\/oferta\/[^/]+-(\d+)\/?$/)?.[1];
     if(url.origin!==site||!listingId||url.username||url.password||url.search||url.hash)throw Error('Adresă nevalidă.');
     const props=await load(url.href);
     if(props?.auth?.authenticated!==true){state.active=false;return {connected:false};}
     const action=original(props,listingId,provider);
-    return {connected:true,url:action?await resolveRedirect(profile,action,provider):''};
+    const urlFound=action?await resolveRedirect(profile,action,provider):'';
+    const conflict=!action&&['olx','publi24','anuntul'].some(p=>p!==provider&&original(props,listingId,p));
+    return {connected:true,url:urlFound,reason:conflict?'conflict':action?'redirect':'missing'};
   });
 }
 module.exports={registerImoradar,original,destination};

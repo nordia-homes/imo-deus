@@ -1,3 +1,4 @@
+import {localPhone} from '@/lib/owner-listings/local-phone';
 import {report} from '../prospecting/report';
 import {localTime} from '../prospecting/settings';
 import {listingOrigin,phoneListingUrl,originalPortal} from '@/lib/owner-listings/prospect-origin';
@@ -174,6 +175,44 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('owner cards and Agent 2',
     expect((await root.get()).get('settings.paused')).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
     await imoradarAccount(db,actor,'disconnect');expect((await conn.get()).exists).toBe(false);
+  },30000);
+  it.each([['OLX','https://www.olx.ro/d/oferta/test-ID12a.html'],['Publi24','https://www.publi24.ro/anunturi/imobiliare/anunt/test/1234.html'],['Anuntul.ro','https://www.anuntul.ro/anunt-apartament-test-1234']])('saves scoped local phone for %s without messaging or cloud',async(label,url)=>{
+    const {change,item,favorite,root,id}=await setup();
+    await desktopKey(db,actor,true);
+    await db.collection('ownerListings').doc(id).update({source:'imoradar24',originSourceLabel:label,link:'https://www.imoradar24.ro/oferta/garsoniera-213',ownerPhone:''});
+    await change('prospecting');
+    await localPhone(db,actor,id,{operation:'review',reason:'conflict'});
+    expect((await favorite.get()).get('phoneExtractionStatus')).toBe('source_review');
+    await attachOriginal(db,actor,id,url,'local');
+    expect(queued).not.toHaveBeenCalled();
+    const [a,b]=await Promise.all([1,2].map(()=>localPhone(db,actor,id,{operation:'claim'})));
+    const task=[a,b].find(v=>'ticket' in v);
+    expect([a,b].filter(v=>'ticket' in v)).toHaveLength(1);
+    expect(task).toMatchObject({url});
+    const result={operation:'finish',ticket:task&&'ticket' in task?task.ticket:'',status:'available',phone:'0722000111'};
+    await expect(localPhone(db,{...actor,uid:randomUUID()},id,result)).rejects.toThrow();
+    await expect(localPhone(db,actor,id,{...result,phone:'12345'})).rejects.toThrow();
+    await localPhone(db,actor,id,result);
+    await expect(localPhone(db,actor,id,result)).rejects.toThrow();
+    expect((await favorite.get()).data()).toMatchObject({ownerPhone:'0722000111',phoneExtractionStatus:'available'});
+    expect((await item.get()).data()).toMatchObject({phone:'0722000111',state:'selected'});
+    expect((await root.get()).get('settings.paused')).toBe(true);
+    expect((await root.collection('jobs').get()).empty).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+  },30000);
+  it('refuses late local results after a manual call, and excludes login challenges from contact data',async()=>{
+    const {id,change,item,favorite}=await setup(true);
+    await change('prospecting');
+    const t:any=await localPhone(db,actor,id,{operation:'claim'});
+    await localPhone(db,actor,id,{operation:'finish',ticket:t.ticket,status:'challenge'});
+    expect((await favorite.get()).get('phoneExtractionStatus')).toBe('local_challenge');
+    expect((await favorite.get()).get('ownerPhone')).toBeFalsy();
+    const lease=item.collection('private').doc('localPhone');
+    await lease.update({at:0});
+    const second:any=await localPhone(db,actor,id,{operation:'claim',retry:true});
+    await updateProspect(actor,{listingId:id,action:'whatsapp',stage:'does_not_collaborate',directCall:true});
+    await expect(localPhone(db,actor,id,{operation:'finish',ticket:second.ticket,status:'available',phone:'0722000111'})).rejects.toThrow();
+    expect((await favorite.get()).get('ownerPhone')).toBeFalsy();
   },30000);
   it('isolates local profiles and accepts a matching original URL only once',async()=>{
     const {change,item,id}=await setup();
