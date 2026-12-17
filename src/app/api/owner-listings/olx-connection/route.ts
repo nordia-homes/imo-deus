@@ -38,23 +38,7 @@ function formatError(error: unknown) {
   };
 }
 
-function getOlxUrl(listing: OwnerListingSummary) {
-  for (const candidate of [
-    listing.source === 'olx' ? listing.link : '',
-    listing.originSourceUrl || '',
-    listing.sourceUrl || '',
-  ]) {
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol === 'https:' && /(^|\.)olx\.ro$/i.test(parsed.hostname)) {
-        return parsed.toString();
-      }
-    } catch {
-      // Continue.
-    }
-  }
-  return '';
-}
+import {phoneListingUrl} from '@/lib/owner-listings/prospect-origin';
 
 async function resumeAgentProspectingJobs(input: {
   adminDb: Awaited<ReturnType<typeof requireAgencyUserFromBearerToken>>['adminDb'];
@@ -89,7 +73,9 @@ async function resumeAgentProspectingJobs(input: {
     const listing = listingSnapshot.data() as OwnerListingSummary;
     const favorite = favorites[index].data();
     if (normalizeRomanianPhone(favorite.ownerPhone)) continue;
-    const url = getOlxUrl(listing);
+    const prospect=await input.adminDb.collection('whatsappProspecting').doc(input.agencyId).collection('items').doc(listingSnapshot.id).get();
+    if(prospect.exists&&(prospect.get('uid')!==input.uid||prospect.get('directCallAt')||prospect.get('removedFromQueue')||prospect.get('excluded')))continue;
+    const url = phoneListingUrl(listing,'olx')||phoneListingUrl({source:'olx',link:prospect.get('originalLink')},'olx');
     if (!url) continue;
     await upsertProspectingOlxPhoneQueueEntry({
       adminDb: input.adminDb,

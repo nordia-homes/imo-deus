@@ -534,7 +534,7 @@ async function resolvePubli24PhoneFromHtml(html: string, url: string): Promise<{
   );
 }
 
-function extractPubli24DetailFromHtml(html: string, url: string) {
+export function extractPubli24DetailFromHtml(html: string, url: string) {
   const bodyText = extractPubli24BodyText(html);
   const title =
     normalizeWhitespace(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '') ||

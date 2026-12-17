@@ -1,3 +1,4 @@
+import {summaryFacts} from './prospect-gallery';
 import type { DocumentData, Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 
 // Keep the import channel (source) intact for eligibility, audit and contractual checks.
@@ -45,7 +46,7 @@ export function listingOrigin(listing:DocumentData) {
   const portalLabel=originalPortal(listing);
   const portal=portalLabel.toLowerCase();
   const needsOriginalLink=listing.source==='imoradar24' && (portal==='olx'||portal==='publi24') && !phoneListingUrl(listing,portal);
-  return {portalLabel,needsOriginalLink};
+  return {portalLabel,needsOriginalLink,...summaryFacts(listing)};
 }
 
 export const missingLinkMessage=(label:string)=>'Lipsește linkul direct către anunțul '+label+'.';
@@ -56,15 +57,15 @@ export async function prospectOrigins(db:Firestore, docs:QueryDocumentSnapshot[]
   const missing:QueryDocumentSnapshot[]=[];
   for(const doc of docs) {
     const row=doc.data();
-    result.set(doc.id,row.portalLabel?{portalLabel:row.portalLabel,needsOriginalLink:!!row.needsOriginalLink}:listingOrigin(row));
-    if(!row.test && row.source==='imoradar24' && !row.portalLabel)missing.push(doc);
+    result.set(doc.id,row.portalLabel?{portalLabel:row.portalLabel,needsOriginalLink:!!row.needsOriginalLink,...summaryFacts(row)}:listingOrigin(row));
+    if(!row.test && (!row.portalLabel||row.rooms===undefined||row.needsOriginalLink))missing.push(doc);
   }
   for(let i=0;i<missing.length;i+=200){
     const refs=missing.slice(i,i+200).map(d=>db.collection('ownerListings').doc(d.id));
-    const listings=await db.getAll(...refs,{fieldMask:['source','sourceLabel','originSourceLabel','originSourceUrl','sourceUrl']});
+    const listings=await db.getAll(...refs,{fieldMask:['source','sourceLabel','originSourceLabel','originSourceUrl','sourceUrl','link','rooms','roomsValue','searchRooms','area','areaValue','floor','floorNumber','constructionYear','constructionYearValue','year','bathrooms','compartmentalization','layout','scopeCity']});
     for(const listing of listings) {
       const row=listing.data();
-      if(row && row.source==='imoradar24')result.set(listing.id,listingOrigin(row));
+      if(row)result.set(listing.id,listingOrigin(row));
     }
   }
   return result;

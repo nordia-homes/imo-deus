@@ -2,7 +2,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 
 const BROWSERBASE_API_URL = 'https://api.browserbase.com/v1';
 
-export type BrowserbaseSessionPurpose = 'olx-login' | 'olx-phone';
+export type BrowserbaseSessionPurpose = 'olx-login' | 'olx-phone' | 'imoradar-login' | 'imoradar-link';
 
 export type BrowserbaseSession = {
   id: string;
@@ -132,7 +132,7 @@ export async function createBrowserbaseSession(input: {
   uid: string;
 }) {
   const configuration = requireBrowserbaseConfiguration();
-  const isInteractive = input.purpose === 'olx-login';
+  const isInteractive = input.purpose.endsWith('-login');
   const body: Record<string, unknown> = {
     projectId: configuration.projectId,
     region: configuration.region,
@@ -147,6 +147,7 @@ export async function createBrowserbaseSession(input: {
         width: 1440,
         height: 960,
       },
+      ...(input.purpose.startsWith('imoradar-')?{recordSession:false,logSession:false}:{}),
       solveCaptchas: false,
       os: 'linux',
     },
@@ -158,7 +159,7 @@ export async function createBrowserbaseSession(input: {
     },
   };
 
-  if (configuration.extensionId) {
+  if (configuration.extensionId && input.purpose.startsWith('olx-')) {
     body.extensionId = configuration.extensionId;
   }
 

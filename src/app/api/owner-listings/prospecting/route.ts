@@ -8,6 +8,7 @@ export const runtime = 'nodejs';
 const requestSchema = z.object({
   listingId: z.string().min(1).max(200),
   action: z.enum(['add', 'remove', 'retry','whatsapp']),
+  directCall:z.boolean().optional(),
   stage:z.enum(['prospecting','collaborates','does_not_collaborate','taken']).optional(),
   expectedUpdatedAt:z.string().max(64).nullable().optional(),
 });

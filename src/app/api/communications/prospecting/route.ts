@@ -40,6 +40,13 @@ async function handle(request: Request) {
   if (request.method === 'GET') {
     const q=new URL(request.url).searchParams;
     if(q.has('templateFile'))return templateFile(db,ctx,q.get('connectionId')||'',q.get('templateFile')||'',q.get('origin')||undefined);
+    if(q.has('property')){
+      const doc=await items.doc(docId.parse(q.get('property'))).get();
+      if(!doc.exists||doc.get('removedFromQueue')||!admin&&doc.get('uid')!==uid)throw new CommunicationError('Proprietate indisponibilă.',403);
+      if(doc.get('conversationId'))await getConversation(db,ctx,doc.get('conversationId'));
+      const {prospectDetail}=await import('@/lib/owner-listings/prospect-detail');
+      return prospectDetail(db,doc.id,doc.data()!);
+    }
     const cursor=q.get('cursor');
     const focus = new URL(request.url).searchParams.get('listingId');
     let query = (admin ? items : items.where('uid','==',uid)).orderBy('addedAt','desc');
@@ -70,7 +77,7 @@ async function handle(request: Request) {
     // The portal resolves the number independently of the dispatch worker, including while locked.
     const visible=page.filter(d=>!hidden.has(d.get('conversationId'))&&!d.get('removedFromQueue'));
     const origins=await prospectOrigins(db,visible);
-    const pending=visible.filter(d=>!d.get('test')&&!d.get('jobId')&&d.get('addedToProspects')&&!d.get('removedFromQueue'));
+    const pending=visible.filter(d=>!d.get('directCallAt')&&!d.get('test')&&!d.get('jobId')&&d.get('addedToProspects')&&!d.get('removedFromQueue'));
     const contacts=new Map((pending.length?await db.getAll(...pending.map(d=>collectionFor(ctx,'ownerListingFavorites').doc(d.id)),
       {fieldMask:['ownerPhone','phoneExtractionStatus','phoneExtractionMessage','isFavoriteActive','whatsappAgentId']}):[]).map(d=>[d.id,d]));
     return {admin,manager,account,uid,limit,used,own,available,next,lagSeconds:config.get('lagSeconds')||0,backlog:config.get('backlog')||0,
@@ -91,8 +98,8 @@ async function handle(request: Request) {
         const live=f?.exists&&f.get('isFavoriteActive')&&(!f.get('whatsappAgentId')||f.get('whatsappAgentId')===row.uid);
         const phone=live?normalizeRomanianPhone(f.get('ownerPhone')):'';
         const origin=origins.get(d.id)!;
-        const missing=origin.needsOriginalLink&&!phone&&['not_required','missing_link'].includes(f?.get('phoneExtractionStatus'));
-        return {...row,...origin,...(live?{phone,phoneStatus:missing?'missing_link':f.get('phoneExtractionStatus')||'',
+        const missing=!row.originalLink&&origin.needsOriginalLink&&!phone&&['not_required','missing_link'].includes(f?.get('phoneExtractionStatus'));
+        return {...row,...origin,...(row.originalLink?{needsOriginalLink:false}:{}),...(live?{phone,phoneStatus:missing?'missing_link':f.get('phoneExtractionStatus')||'',
           phoneInfo:missing?missingLinkMessage(origin.portalLabel):f.get('phoneExtractionMessage')||'',
           ...(phone&&row.state==='phone'?{state:'selected',reason:''}:missing&&row.state==='phone'?{reason:''}:{})}:{}),id:d.id,...(admin?{finance,financeVersion}:{})};
       }),
@@ -108,6 +115,10 @@ async function handle(request: Request) {
   }
   const body = await request.json();
   const action = z.string().parse(body.action);
+  if(action==='imoradar'){
+    const {imoradarAccount}=await import('@/lib/owner-listings/imoradar-connection');
+    return imoradarAccount(db,ctx,z.enum(['start','status','confirm','retry','disconnect']).parse(body.operation));
+  }
   if(action==='discover')return {bots:await discoverBots(body.token)};
   if(action==='account')return saveAccount(db,ctx,body);
   if(action==='save' && body.settings?.template===testTemplateName)throw new CommunicationError('Șablonul demonstrativ este rezervat testelor.');
@@ -208,6 +219,7 @@ async function handle(request: Request) {
   const snapshot = await item.get();
   if (!snapshot.exists || !admin && snapshot.get('uid')!==uid) throw new CommunicationError('Prospect indisponibil.',403);
   if (snapshot.get('conversationId')) await getConversation(db,ctx,snapshot.get('conversationId'));
+  if(snapshot.get('directCallAt')&&!snapshot.get('acceptedAt')&&['suspend','resume','approve','check'].includes(action))throw new CommunicationError('Apelul direct nu permite automatizare WhatsApp.',409);
   if(action==='viewPlan')return viewPlan(item,agencyId,z.string().regex(/^[a-f0-9]{64}$/).parse(body.planId));
   if(snapshot.get('test') && ['financeOptions','finance'].includes(action))throw new CommunicationError('Testele nu intră în evidența financiară.');
   if(action==='financeOptions') return financeOptions(db,ctx,snapshot.data()!);

@@ -715,7 +715,7 @@ function extractOlxTitleFromHtml(html: string) {
   ).replace(/\s*[•|]\s*OLX\.ro\s*$/i, ''));
 }
 
-function extractOlxDescriptionFromHtml(html: string) {
+export function extractOlxDescriptionFromHtml(html: string) {
   const candidates = [
     decodeOlxEscaped(html.match(/"description":"([\s\S]*?)","validTo"/i)?.[1] || ''),
     decodeOlxEscaped(html.match(/<meta\s+name="description"\s+content="([^"]+)"/i)?.[1] || ''),
@@ -733,7 +733,7 @@ function extractOlxDescriptionFromHtml(html: string) {
   return candidates[0] || '';
 }
 
-function extractOlxImagesFromHtml(html: string) {
+export function extractOlxImagesFromHtml(html: string) {
   const matches = Array.from(
     html.matchAll(/https?:\\?\/\\?\/[^"'\\\s]*apollo\.olxcdn\.com[^"'\\\s<]*/gi)
   )
@@ -891,7 +891,7 @@ export function extractOlxLastPage(html: string) {
   return pages.length ? Math.max(...pages) : 1;
 }
 
-function extractOlxParamsFromHtml(html: string) {
+export function extractOlxParamsFromHtml(html: string) {
   const areaSource = extractOlxLabeledParam(html, [
     'Suprafata utila',
     'Suprafata',

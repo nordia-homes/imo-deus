@@ -1,3 +1,5 @@
+import {adminDb} from '@/firebase/admin';
+import {resolveNextImoradar} from '@/lib/owner-listings/imoradar-connection';
 import { NextRequest, NextResponse } from 'next/server';
 import {
   isValidOwnerListingsCronSecret,
@@ -23,6 +25,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+    await resolveNextImoradar(adminDb).catch(()=>console.warn('Imoradar24: verificarea va fi reluată.'));
     const result = await runOwnerListingsOlxPhoneDrain({
       limit: typeof body.limit === 'number' ? body.limit : undefined,
       concurrency: typeof body.concurrency === 'number' ? body.concurrency : undefined,

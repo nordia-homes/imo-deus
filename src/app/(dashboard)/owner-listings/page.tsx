@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter} from '@/components/ui/dialog';
 import { AddPropertyDialog } from '@/components/properties/add-property-dialog';
 import { useWhatsAppStage } from '@/components/owner-listings/useWhatsAppStage';
 import { OwnerListingCard } from '@/components/owner-listings/owner-listing-card';
@@ -53,6 +54,12 @@ export default function OwnerListingsPage() {
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [propertyToImport, setPropertyToImport] = useState<Partial<Property> | null>(null);
   const {changeStage,stageBusy}=useWhatsAppStage();
+  const [outcome,setOutcome]=useState<{row:OwnerListing;stage:ProspectStage;favorite?:OwnerListingFavorite|null}>();
+  const recordOutcome=(called:boolean)=>{
+    if(!outcome)return;
+    void changeStage(outcome.row,outcome.stage,outcome.favorite,false,called);
+    setOutcome(undefined);
+  };
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
   const [isLoadingImport, setIsLoadingImport] = useState<string | null>(null);
   const [isUpdatingFavorite, setIsUpdatingFavorite] = useState<string | null>(null);
@@ -858,7 +865,7 @@ export default function OwnerListingsPage() {
                 currentTimestamp={currentTimestamp}
                 onImport={handleImport}
                 onToggleProspecting={row=>void changeStage(row,'prospecting',favorite,true)}
-                onStageChange={(row,stage)=>void changeStage(row,stage,favorite)}
+                onStageChange={(row,stage)=>stage==='prospecting'?void changeStage(row,stage,favorite):setOutcome({row,stage,favorite})}
                 canManageAll={userProfile?.role==='admin'}
                 onToggleFavorite={handleToggleFavorite}
                 isProspecting={isProspecting}
@@ -890,6 +897,15 @@ export default function OwnerListingsPage() {
         </div>
       ) : null}
 
+      <Dialog open={!!outcome} onOpenChange={show=>{if(!show)setOutcome(undefined);}}>
+        <DialogContent className="sm:max-w-lg rounded-3xl">
+          <DialogHeader><DialogTitle>Ai vorbit cu proprietarul la telefon?</DialogTitle>
+            <DialogDescription>{outcome?.row.title}</DialogDescription></DialogHeader>
+          <p className="text-sm">Starea va fi <strong>{outcome?.stage==='taken'?'Preluat':outcome?.stage==='collaborates'?'Colaborează':'Nu colaborează'}</strong>. Dacă ai sunat, proprietatea va apărea în „Proprietăți prospectate” cu numele tău și data apelului.</p>
+          <DialogFooter><button className="rounded-xl border px-4 py-3 text-sm" onClick={()=>recordOutcome(false)}>Doar schimbă starea</button>
+            <button className="rounded-xl bg-emerald-700 px-4 py-3 font-semibold text-sm text-white" onClick={()=>recordOutcome(true)}>Da, înregistrează apelul</button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <AddPropertyDialog isOpen={isImportDialogOpen} onOpenChange={setIsImportDialogOpen} property={propertyToImport as Property | null} />
     </div>
   );

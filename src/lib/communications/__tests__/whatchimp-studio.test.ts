@@ -17,6 +17,16 @@ import {bodyParameterCount,renderTemplateBody} from '../templates';
 import {runAgency} from '../prospecting/worker';
 import {processItem,candidates} from '../prospecting/selection';
 import {settingsSchema} from '../prospecting/settings';
+import {imoradarAccount,resolveNextImoradar} from '@/lib/owner-listings/imoradar-connection';
+import {createHash} from 'node:crypto';
+const browser=vi.hoisted(()=>({request:vi.fn(),close:vi.fn(async()=>{}),release:vi.fn(async()=>{})}));
+vi.mock('@/lib/owner-listings/browserbase',()=>({
+  createBrowserbaseContext:async()=>({id:'ctx'}),createBrowserbaseSession:async()=>({id:'session'}),
+  getBrowserbaseSessionLiveUrls:async()=>({debuggerFullscreenUrl:'https://www.browserbase.com/devtools/example'}),
+  connectToBrowserbaseSession:async()=>({context:{request:{get:browser.request}},browser:{close:browser.close}}),
+  openBrowserbasePage:async()=>{},releaseBrowserbaseSession:browser.release,deleteBrowserbaseContext:async()=>{},
+  withBrowserbaseSession:async(_:unknown,fn:any)=>fn({page:{context:()=>({request:{get:browser.request}}),route:async()=>{},unrouteAll:async()=>{}}})
+}));
 let actor:any;
 vi.mock('@/lib/ai-assistant/access',()=>({assistantContext:async()=>actor,collectionFor:(a:any,n:string)=>a.adminDb.collection('agencies').doc(a.agencyId).collection(n)}));
 vi.mock('@/firebase/admin',()=>({adminStorage:{}}));
@@ -53,7 +63,7 @@ it('round trips media, footer, named values and interactive buttons',()=>{
 });
 it('distinguishes the original portal from the feed and never queues a homepage or a different portal',()=>{
   const listing={source:'imoradar24',sourceLabel:'Imoradar24',originSourceLabel:'OLX',originSourceUrl:'https://www.olx.ro/'};
-  expect(listingOrigin(listing)).toEqual({portalLabel:'OLX',needsOriginalLink:true});
+  expect(listingOrigin(listing)).toMatchObject({portalLabel:'OLX',needsOriginalLink:true});
   expect(phoneListingUrl(listing,'olx')).toBe('');
   expect(phoneListingUrl({...listing,originSourceUrl:'https://olx.ro.invalid/d/oferta/id'},'olx')).toBe('');
   expect(phoneListingUrl({...listing,originSourceUrl:'https://publi24.ro/anunturi/id.html'},'publi24')).toBe('');
@@ -112,6 +122,58 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('owner cards and Agent 2',
     expect(queued).toHaveBeenCalledWith(expect.objectContaining({link:url,listingId:id}));
     expect((await item.get()).data()).toMatchObject({source:'imoradar24',portalLabel:'OLX',needsOriginalLink:false});
     expect(fetch).not.toHaveBeenCalled();
+  },30000);
+  it.each(['collaborates','does_not_collaborate','taken'] as const)('records a direct call with %s and no WhatsApp invitation',async stage=>{
+    const {id,root,item,favorite,settings}=await setup();
+    const record=()=>updateProspect(actor,{listingId:id,action:'whatsapp',stage,directCall:true});
+    await record();await record();
+    const result=(await item.get()).data()!;
+    expect(result).toMatchObject({directCallAt:expect.any(String),directCallBy:actor.uid,contactChannel:'phone',paused:true,human:true,taken:stage==='taken'});
+    expect(result.acceptedAt).toBeUndefined();expect(result.jobId).toBeUndefined();
+    expect((await favorite.get()).get('calledByAgentId')).toBe(actor.uid);
+    expect((await root.collection('items').get()).size).toBe(1);
+    await root.update({'settings.paused':false});
+    await processItem(db,actor,item,{...settings,paused:false},'one');
+    expect((await db.collection('communicationOutboundJobs').get()).empty).toBe(true);
+    expect(queued).not.toHaveBeenCalled();expect(fetch).not.toHaveBeenCalled();
+  },30000);
+  it('moves an added property into calls without overwriting a real delivery or resuming Jarvis',async()=>{
+    const {id,change,item,root}=await setup();await change('prospecting');
+    const before=(await item.get()).get('requestId');
+    await updateProspect(actor,{listingId:id,action:'whatsapp',stage:'collaborates',directCall:true});
+    expect((await item.get()).data()).toMatchObject({requestId:before,state:'called',paused:true,directCallAt:expect.any(String)});
+    expect((await root.collection('items').get()).size).toBe(1);
+    const date=localTime(Date.now()).date;
+    expect(await report(db,actor.agencyId,{source:'',from:date,to:date,agent:'',search:''})).toMatchObject({directCalls:1,contacted:0});
+    const stamp=new Date().toISOString();await item.update({acceptedAt:stamp});
+    await updateProspect(actor,{listingId:id,action:'whatsapp',stage:'taken',directCall:true});
+    expect((await item.get()).get('acceptedAt')).toBe(stamp);
+  });
+  it('confirms a private profile and queues only its own original listing, even with delivery locked',async()=>{
+    const {change,item,id,favorite,root}=await setup();
+    await db.collection('ownerListings').doc(id).update({source:'imoradar24',originSourceLabel:'OLX',link:'https://www.imoradar24.ro/oferta/garsoniera-213',ownerPhone:''});
+    await change('prospecting');
+    const reply=(props:unknown)=>({ok:()=>true,text:async()=>'<div data-page="'+JSON.stringify({props}).replaceAll('"','&quot;')+'"></div>'});
+    expect(await imoradarAccount(db,actor,'start')).toMatchObject({status:'connecting'});
+    browser.request.mockResolvedValueOnce(reply({auth:{authenticated:false}}));
+    await expect(imoradarAccount(db,actor,'confirm')).rejects.toThrow('Autentificarea');
+    browser.request.mockResolvedValueOnce(reply({auth:{authenticated:true}}));
+    expect(await imoradarAccount(db,actor,'confirm')).toMatchObject({status:'connected'});
+    const conn=db.collection('ownerListingImoradarConnections').doc(createHash('sha256').update(actor.agencyId+':'+actor.uid).digest('hex'));
+    await conn.update({next:Date.now()-1});
+    const other={...actor,uid:randomUUID()};
+    await db.collection('users').doc(other.uid).set({role:'agent',agencyId:actor.agencyId});
+    expect(await imoradarAccount(db,other,'status')).toMatchObject({status:'disconnected'});
+    browser.request.mockResolvedValueOnce(reply({auth:{authenticated:true},listingMeta:{id:213},sections:[{type:'listing-sources',data:{items:[{inlineAction:{href:'https://www.imoradar24.ro/link-extern/213?source=olx.ro'}}]}}]}));
+    browser.request.mockResolvedValueOnce({headers:()=>({location:'https://www.olx.ro/d/oferta/id-123.html?utm_source=x'})});
+    await resolveNextImoradar(db);
+    expect(queued).toHaveBeenCalledWith(expect.objectContaining({requestedByUid:actor.uid,link:'https://www.olx.ro/d/oferta/id-123.html'}));
+    expect((await item.get()).get('originalLink')).toBe('https://www.olx.ro/d/oferta/id-123.html');
+    expect((await favorite.get()).get('phoneExtractionStatus')).toBe('queued');
+    await resolveNextImoradar(db);expect(queued).toHaveBeenCalledTimes(1);
+    expect((await root.get()).get('settings.paused')).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+    await imoradarAccount(db,actor,'disconnect');expect((await conn.get()).exists).toBe(false);
   },30000);
   it('creates exactly one item, protects assignment, retains decisions and blocks sends',async()=>{
     const {root,change,item,favorite}=await setup();

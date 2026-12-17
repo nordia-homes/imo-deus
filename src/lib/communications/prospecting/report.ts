@@ -18,7 +18,7 @@ export function pipeline(rows:DocumentData[]) {
   }
   const people=[...contacted.values()];
   const replies=people.filter(r=>r.lastReply).length;
-  return {selected:rows.length,contacted:people.length,delivered:people.filter(r=>['read','delivered'].includes(r.state)).length,
+  return {directCalls:rows.filter(r=>r.directCallAt).length,selected:rows.length,contacted:people.length,delivered:people.filter(r=>['read','delivered'].includes(r.state)).length,
     read:people.filter(r=>r.state==='read').length,replies,rate:people.length?Math.round(1000*replies/people.length)/10:null,
     interested:people.filter(r=>['interes','condiționat','acceptă'].includes(r.intent)).length,
     accepted:people.filter(r=>r.decision==='collaborates').length,

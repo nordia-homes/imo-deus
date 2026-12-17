@@ -20,8 +20,11 @@ import { defaults, fields, portal, localTime, type Settings } from '@/lib/commun
 import type { Connection } from '@/lib/communications/model';
 
 import {initialDesign,buttonLabels,draftSchema,designError,sampleKeys,type ButtonKind,type Design,type Draft} from '@/lib/communications/prospecting/template-design';
-import {UserRoundCheck,ArrowUp,Copy,Type,Phone,Save,Upload,Image as ImageIcon,Video,Trash2,CheckCheck,Reply,Plus} from 'lucide-react';
+import {ImoradarConnect} from '@/components/owner-listings/ImoradarConnect';
+import {DoorOpen,Maximize2,CalendarDays,Bath,UserRoundCheck,ArrowUp,Copy,Type,Phone,Save,Upload,Image as ImageIcon,Video,Trash2,CheckCheck,Reply,Plus} from 'lucide-react';
 type Row = {
+  directCallAt?:string;directCallAgent?:string;originalLink?:string;rooms?:string;area?:string;year?:string;floor?:string;
+  bathrooms?:string;layout?:string;city?:string;propertyType?:string;transactionType?:string;
   manual?:boolean;taken?:boolean;phoneStatus?:string;phoneInfo?:string;
   ownerAI?:{verdict:string;model:string;supervisor:string;reason:string};
   ownerAddress?:OwnerAddress;addressComplete?:boolean;termsAcceptedAt?:string;termsQuote?:string;planRequestedAt?:string;planRequestPending?:boolean;farewellPending?:boolean;
@@ -748,33 +751,86 @@ function Configuration({data,run,area,selectArea,busy}:{data:Data;run:Run;area:s
 
 const rowStatus=(r:Row)=>r.taken?'Preluat':r.decision==='does_not_collaborate'?'Nu colaborează':r.decision==='collaborates'&&r.paused?'Colaborează':r.excluded?'Exclus':r.paused?'Suspendat':r.human?'De preluat':r.closed?'Închis':r.rlv?rlvLabels[r.rlv]:r.termsAcceptedAt?'Condiții acceptate':r.contractSentAt?'Așteaptă acordul':r.addressComplete?'Adresă primită':r.decision==='collaborates'?'Așteaptă adresa':states[r.state]||r.state;
 const inboxLink=(r:Row)=>'/inbox?conversationId='+encodeURIComponent(r.conversationId||'');
+const contactDate=(r:Row)=>r.directCallAt||r.acceptedAt;
+function Facts({r,extended=false}:{r:Row;extended?:boolean}){
+  const rooms=r.rooms?.match(/\d+/)?.[0]||(/garsonier/i.test(r.title)?'1':'');
+  const area=r.area?.replace(/\s*(mp|m2|m²)\s*$/i,'');
+  const facts=[
+    [DoorOpen,rooms||'—',rooms==='1'?'Cameră':'Camere'],
+    [Maximize2,area?area+' m²':'—','Suprafață'],
+    [CalendarDays,r.year||'—','Construcție'],
+    ...(r.floor?[[Building2,r.floor,'Etaj']]:[]),
+    ...(extended&&r.bathrooms?[[Bath,r.bathrooms,'Băi']]:[]),
+    ...(extended&&r.layout?[[Layers3,r.layout,'Compartimentare']]:[])
+  ] as [typeof House,string,string][];
+  return <div className="pd-facts">{facts.map(([Icon,value,label])=><div key={label}><Icon size={16}/><div><strong>{value}</strong><small>{label}</small></div></div>)}</div>;
+}
 function PropertyPhoto({r}:{r:Row}){
   const [failed,setFailed]=useState(false);
   return <div className="wp-photo">
-    {!failed&&r.image?.startsWith('https://')?<img src={r.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<Building2 size={40} strokeWidth={1.4}/>}
+    {!failed&&r.image?.startsWith('https://')?<img src={r.image} loading="lazy" alt="" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<Building2 size={40} strokeWidth={1.4}/>}
     <span>{r.portalLabel||r.source||'Anunț'}</span>
+    <div className="pd-photo-bottom"><strong>{r.price||'Preț la cerere'}</strong>{r.transactionType==='rent'?<b>Închiriere</b>:r.transactionType==='sale'?<b>Vânzare</b>:null}</div>
   </div>;
 }
+function ContactInfo({r}:{r:Row}){
+  return r.phone&&/^\+?[0-9 ]{9,16}$/.test(r.phone)?<a className="wp-contact" data-phone="true" href={'tel:'+r.phone.replaceAll(' ','')}><Phone size={15}/>{r.phone}<ArrowUpRight size={14}/></a>:
+    <div className="wp-contact" data-phone={!!r.phone}><Phone size={14}/>{r.phone||r.phoneInfo||'Telefon în așteptare'}</div>;
+}
 function PropertyCard({r,show,agent}:{r:Row;show:()=>void;agent:string}){
-  const positive=r.decision==='collaborates',caution=r.human||r.blocked||r.state==='failed'||r.state==='blocked'||r.decision==='does_not_collaborate';
+  const positive=r.taken||r.decision==='collaborates',caution=!positive&&(r.human||r.blocked||r.state==='failed'||r.state==='blocked'||r.decision==='does_not_collaborate');
   return <article className="wp-card">
     <button className="wp-cover" type="button" onClick={show} aria-label={'Deschide fișa · '+r.title}><PropertyPhoto r={r}/></button>
     <div className="wp-body">
-      <div className="wp-line"><span className={'wp-state '+(caution?'attention':positive?'positive':'')}>{rowStatus(r)}</span>
-        {r.manual?<span className="wp-score"><UserRoundCheck size={15}/>Manual</span>:<span className="wp-score" title="Scorul proprietății"><Activity size={14}/>{r.score}/100</span>}</div>
+      <div className="wp-line"><span className={'wp-state '+(caution?'attention':positive?'positive':'')}>{r.phoneStatus==='missing_link'&&!contactDate(r)?'Lipsește linkul':rowStatus(r)}</span>
+      {r.directCallAt?<span className="pd-call"><Phone size={13}/> Apel direct</span>:r.acceptedAt?<span className="wp-score"><MessageCircle size={15}/>WhatsApp</span>:r.manual?<span className="wp-score"><UserRoundCheck size={15}/>Manual</span>:<span className="wp-score"><Activity size={14}/>{r.score}/100</span>}</div>
       <button type="button" onClick={show} className="wp-title">{r.title||'Proprietate fără titlu'}</button>
-      <p className="wp-location"><MapPin size={14}/>{r.location||'Zonă neprecizată'}</p>
-      <div className="wp-line wp-price"><strong>{r.price||'Preț la cerere'}</strong>{!r.manual&&<span>{r.matches} {r.matches===1?'potrivire':'potriviri'}</span>}</div>
-      <div className="wp-contact" data-phone={!!r.phone}><Phone size={14}/>{r.phone||r.phoneInfo||'Telefon în așteptare'}</div>
-      <p className="wp-small">{agent} · {format(r.acceptedAt||r.addedAt)}</p>
+      <p className="wp-location"><MapPin size={14}/>{[...new Set([r.location,r.city].filter(Boolean))].join(' · ')||'Zonă neprecizată'}</p>
+      <Facts r={r}/><ContactInfo r={r}/>
+      <p className="wp-small">{r.directCallAgent||agent} · {format(contactDate(r)||r.addedAt)}</p>
       {r.acceptedAt&&<div className="wp-progress" aria-label="Etapele prospectării">
         {([['Acord',positive],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done])=>
           <span key={label} data-done={!!done}>{done&&<Tick size={12}/>} {label}</span>)}</div>}
     </div>
-    <footer><button className="wa-btn" onClick={show}>Vezi fișa <ChevronRight size={15}/></button>
-      {r.conversationId?<Link className="wa-btn wa-primary" href={inboxLink(r)}><Inbox size={15}/> Inbox <ArrowUpRight size={14}/></Link>:
-        <span className="wp-small">{r.consent?'Acord confirmat':'Verificare contact'}</span>}</footer>
+    <footer><button className="wa-btn wa-primary" onClick={show}>Vezi fișa <ChevronRight size={15}/></button>
+      {r.conversationId?<Link className="wa-btn" href={inboxLink(r)}><Inbox size={15}/> Inbox <ArrowUpRight size={14}/></Link>:
+        /^https:\/\//.test(r.originalLink||r.link)?<a href={r.originalLink||r.link} target="_blank" rel="noreferrer" className="pd-source">Anunț <ExternalLink size={14}/></a>:null}</footer>
   </article>;
+}
+type FullDetail={facts:Partial<Row>;images:string[];description:string;details:{label:string;value:string}[];notice:string};
+function Gallery({r}:{r:Row}){
+  const api=useCommunications();
+  const [detail,loaded]=useState<FullDetail>(),[index,select]=useState(0),[expanded,expand]=useState(false);
+  const [retry,reload]=useState(0),[error,fail]=useState(false);
+  useEffect(()=>{
+    let current=true;
+    fail(false);
+    api('prospecting?property='+encodeURIComponent(r.id)).then(d=>{if(current&&Array.isArray(d.images))loaded(d);else if(current)fail(true);}).catch(()=>{if(current)fail(true);});
+    return ()=>{current=false;};
+  },[api,r.id,retry]);
+  const images=detail?.images?.length?detail.images:r.image?.startsWith('https://')?[r.image]:[];
+  const move=(d:number)=>select(n=>(n+d+images.length)%images.length);
+  const type=({house:'Casă',apartment:'Apartament',commercial:'Spațiu comercial',land:'Teren'} as Record<string,string>)[r.propertyType||''];
+  return <div className="pd-detail">
+    {images.length>0&&<div className={'pd-gallery'+(expanded?' pd-large':'')} tabIndex={0} onKeyDown={e=>{
+      if(e.key==='ArrowRight')move(1);if(e.key==='ArrowLeft')move(-1);if(e.key==='Escape'&&expanded){e.preventDefault();expand(false);}
+    }}>
+      <button className="pd-main" aria-label={expanded?'Micșorează imaginea':'Mărește imaginea'} onClick={()=>expand(!expanded)}><img referrerPolicy="no-referrer" src={images[index]} alt={'Fotografia '+(index+1)+' · '+r.title}/></button>
+      <span>{index+1} / {images.length}</span>
+      <button aria-label={expanded?'Închide galeria':'Extinde galeria'} className="pd-full" onClick={()=>expand(!expanded)}>{expanded?<X/>:<Maximize2 size={18}/>}</button>
+      {images.length>1&&<><button aria-label="Fotografia anterioară" className="pd-prev" onClick={()=>move(-1)}><ArrowLeft/></button><button aria-label="Fotografia următoare" className="pd-next" onClick={()=>move(1)}><ArrowRight/></button></>}
+    </div>}
+    {images.length>1&&<div className="pd-thumbs">{images.map((src,i)=><button key={src} aria-label={'Fotografia '+(i+1)} aria-pressed={i===index} onClick={()=>select(i)}><img referrerPolicy="no-referrer" loading="lazy" alt="" src={src}/></button>)}</div>}
+    <div className="pd-headline"><div><small>{[r.portalLabel||r.source,type,r.transactionType==='rent'?'Închiriere':r.transactionType==='sale'?'Vânzare':''].filter(Boolean).join(' · ')}</small>
+      <h3>{r.title}</h3><span>{[r.location,r.city].filter(Boolean).join(' · ')}</span></div><strong>{r.price||'Preț la cerere'}</strong></div>
+    <Facts r={{...r,...detail?.facts}} extended/>
+    <div className="pd-links"><ContactInfo r={r}/>{[r.link,r.originalLink].map((link,i)=>link?.startsWith('https://')?<a className="pd-source" key={i} href={link} rel="noreferrer" target="_blank">{i?'Oferta originală':'Vezi anunțul'} <ExternalLink size={14}/></a>:null)}</div>
+    {r.directCallAt&&<div className="pd-call"><Phone size={16}/> Contactat direct prin apel · {r.directCallAgent} · {format(r.directCallAt)}</div>}
+    {!detail&&!error&&<p role="status">Se încarcă galeria și descrierea…</p>}
+    {(error||detail?.notice)&&<div className="wa-alert">{detail?.notice||'Nu am putut încărca toate detaliile.'} <button className="underline" onClick={()=>reload(v=>v+1)}>Reîncearcă</button></div>}
+    {detail&&<><h4>Descriere</h4><p className="pd-description">{detail.description||'Anunțul nu are o descriere disponibilă.'}</p>
+      {!!detail.details.length&&<><h4>Caracteristici</h4><dl>{detail.details.map(({label,value},i)=><div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></>}</>}
+  </div>;
 }
 function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
@@ -783,19 +839,16 @@ function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>voi
   return <dialog ref={ref} aria-label="Fișa proprietății" className="wp-sheet" onCancel={close} onClick={e=>{if(e.target===e.currentTarget)close();}}>
     <div><header><span className="wa-eyebrow"><House size={16}/> FIȘA PROPRIETĂȚII</span><button aria-label="Închide fișa" className={iconButton} onClick={close}><X size={20}/></button></header>
     <div className="space-y-5 p-5 sm:p-7">
-    <div className="flex flex-wrap gap-4">
-      {/^https:\/\//.test(r.image)&&<img loading="lazy" referrerPolicy="no-referrer" alt="" src={r.image} className="h-24 w-32 rounded-xl object-cover"/>}
-      <div className="min-w-0 flex-1 space-y-1">
-        <p className={muted}>{r.portalLabel||r.source} · {r.location} · {r.price}</p>
-        <h3 className="break-words font-semibold">{/^https?:\/\//.test(r.link)?<a href={r.link} target="_blank" rel="noreferrer">{r.title} <ExternalLink size={14} className="inline"/></a>:r.title}</h3>
-        <p className="text-sm">{r.phone || r.phoneInfo || 'Telefon în așteptare'} · {data.agents.find(a=>a.id===r.uid)?.name || 'Agent indisponibil'} · {format(r.acceptedAt || r.addedAt)} · {r.assignment}</p>
-        <p className={muted}>{r.consent?<><CheckCircle2 size={15} className="inline text-emerald-600"/> Acord de contactare · {r.consentSource}</>:'Fără acord confirmat'} · {r.matches} cereri compatibile</p>
+    <Gallery r={r}/>
+    <div className="flex flex-wrap gap-4"><div className="min-w-0 flex-1 space-y-1">
+        <p className="text-sm">{data.agents.find(a=>a.id===r.uid)?.name || 'Agent indisponibil'} · {format(contactDate(r)||r.addedAt)} · {r.assignment}</p>
+        {!r.directCallAt&&<p className={muted}>{r.consent?<><CheckCircle2 size={15} className="inline text-emerald-600"/> Acord de contactare · {r.consentSource}</>:'Fără acord confirmat'} · {r.matches} cereri compatibile</p>}
       </div>
       <div className="space-y-2 text-sm"><span className="inline-block rounded-full bg-muted px-3 py-1 font-medium">{rowStatus(r)}</span>
         {!r.manual&&<details><summary className="cursor-pointer">Scor {r.score}/100</summary>{Object.entries(r.reasons||{}).map(([k,v])=><div key={k}>{k} +{v}</div>)}</details>}
       </div>
     </div>
-    {r.phoneStatus==='missing_link'&&!r.phone&&<p className="wa-alert">Deschide anunțul din titlu și autentifică-te în Imoradar24 pentru a vedea oferta originală. Verifică dacă este aceeași proprietate înainte de a folosi numărul.</p>}
+    {r.phoneStatus==='missing_link'&&!r.phone&&<p className="wa-alert">Conectează Imoradar24 din bara paginii de prospectare. ImoDeus va verifica dacă anunțul are un link direct către portalul indicat.</p>}
     {r.reason&&<p className="text-sm text-amber-700 dark:text-amber-400">{r.reason}</p>}
     {r.acceptedAt&&<ol className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 text-xs sm:px-5">
       {([['Invitație',r.acceptedAt],['Colaborare',r.decision==='collaborates'],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done],i)=>
@@ -833,7 +886,7 @@ function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>voi
     </div>}
     <div className="flex flex-wrap gap-2">
 
-      {!r.excluded && !r.closed && <>
+      {!r.excluded && !r.closed && (!r.directCallAt||r.acceptedAt) && <>
         {r.conversationId&&r.acceptedAt&&<button className={btn} onClick={()=>action(r.human?'resume':'takeover')}>{r.human?'Redă lui Jarvis':'Preia conversația'}</button>}
         <button className={btn} onClick={()=>action('suspend')}>{r.paused?'Reia':'Suspendă'}</button>
         <button className={btn} onClick={()=>action('check')}>Reverifică</button>
@@ -879,7 +932,7 @@ export default function ProspectingWhatsApp() {
     if(!focusApplied.current){
       focusApplied.current=true;
       const chosen=result.items.find(r=>r.id===focusId.current);
-      if(chosen){navigate(chosen.acceptedAt?'contacted':'added');pick(chosen.id);}
+      if(chosen){navigate(contactDate(chosen)?'contacted':'added');pick(chosen.id);}
     }
     set(result);return result;
   },[api,cursor]);
@@ -911,9 +964,9 @@ export default function ProspectingWhatsApp() {
   const s=data.settings;
   const rows=data.items.filter(r=>(!decision||(r.decision||'pending')===decision)&&(!source||(r.portalLabel||r.source)===source)&&(!agent||r.uid===agent)&&(!state||r.state===state)&&
     (!date||localTime(r.addedAt).date>=date)&&[r.title,r.location,r.phone,r.portalLabel||r.source].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
-  const matchesSection=(r:Row,key:string)=>key==='accepted'?r.decision==='collaborates':stage(r)===key;
-  const visible=rows.filter(r=>Boolean(r.acceptedAt)===sent&&(!section||matchesSection(r,section))).sort((a,b)=>sort==='score'?b.score-a.score:sort==='matches'?b.matches-a.matches:sort==='old'?a.addedAt-b.addedAt:sent?Date.parse(b.acceptedAt!)-Date.parse(a.acceptedAt!):b.addedAt-a.addedAt);
-  const contacted=data.items.filter(r=>r.acceptedAt),added=data.items.length-contacted.length;
+  const matchesSection=(r:Row,key:string)=>key==='calls'?!!r.directCallAt:key==='accepted'?r.decision==='collaborates':r.directCallAt&&!r.acceptedAt?key==='closed'&&(r.taken||r.decision==='does_not_collaborate'):stage(r)===key;
+  const visible=rows.filter(r=>Boolean(contactDate(r))===sent&&(!section||matchesSection(r,section))).sort((a,b)=>sort==='score'?b.score-a.score:sort==='matches'?b.matches-a.matches:sort==='old'?a.addedAt-b.addedAt:sent?Date.parse(contactDate(b)!)-Date.parse(contactDate(a)!):b.addedAt-a.addedAt);
+  const contacted=data.items.filter(r=>contactDate(r)),added=data.items.length-contacted.length;
   const accepted=contacted.filter(r=>r.decision==='collaborates').length;
   const connected=data.connections.find(c=>c.id===data.whatChimp?.connectionId&&c.provider==='whatchimp');
   const current=data.items.find(r=>r.id===selected);
@@ -954,7 +1007,7 @@ export default function ProspectingWhatsApp() {
     </header>
     {(data.cursor||cursor)&&<p className="wp-muted pt-4 text-xs">Indicatorii, căutarea și filtrele se aplică proprietăților de pe pagina {pages.length}.</p>}
     <div className="wa-metrics">
-      {([[Layers3,'Proprietăți adăugate',added,'Înainte de prima invitație','added'],[Building2,'Proprietăți prospectate',contacted.length,'Invitații trimise','contacted'],[Handshake,'Colaborări obținute',accepted,contacted.filter(r=>r.rlv==='complete').length+' cu releveu complet','accepted']] as const).map(([Icon,label,value,hint,key])=>
+      {([[Layers3,'Proprietăți adăugate',added,'Înainte de prima invitație','added'],[Building2,'Proprietăți prospectate',contacted.length,'WhatsApp și apeluri directe','contacted'],[Handshake,'Colaborări obținute',accepted,contacted.filter(r=>r.rlv==='complete').length+' cu releveu complet','accepted']] as const).map(([Icon,label,value,hint,key])=>
         <button key={key} className="wa-metric" onClick={()=>{clear();go(key==='accepted'?'contacted':key);if(key==='accepted')showSection('accepted');}}>
           <span className="wa-icon"><Icon size={22}/></span><div><span>{label}</span><strong>{value}</strong><small>{hint}</small></div><ArrowUpRight size={17}/></button>)}
     </div>
@@ -965,6 +1018,7 @@ export default function ProspectingWhatsApp() {
     </div>
     <div className="wp-status">
       <span><i data-ok={!!connected}/>{connected?'WhatChimp conectat':data.manager?'Conectare în așteptare':s.agencyName||'Contul agenției'}</span>
+      <ImoradarConnect refresh={refresh}/>
       {!data.deliveryAllowed&&<span className="wp-locked"><LockKeyhole size={13}/>Expedieri blocate</span>}
       <button aria-expanded={limits} onClick={()=>limitsOpen(!limits)}><Clock3 size={15}/>{data.used} / {s.hourly} proprietari pe oră · {s.paused?'În pauză':'Activ'} <SlidersHorizontal size={14}/></button>
         {(!s.paused||data.deliveryAllowed)&&<>
@@ -1005,7 +1059,7 @@ export default function ProspectingWhatsApp() {
           </div>
           <p className={muted+' mt-2'}>Include toate paginile, după data selecției, portal, agent și textul căutat. Sunt incluse toate stările.</p>
           {report&&<div className="mt-3 space-y-2 text-sm"><p>{report.filter.from} – {report.filter.to} · {report.filter.source||'Toate portalurile'} · {data.agents.find(a=>a.id===report.filter.agent)?.name||'Toți agenții'} · {report.filter.search}</p>
-            <div className={grid}>{Object.entries({'Selectate':report.selected,'În așteptare':report.pending,'Proprietari contactați':report.contacted,'Livrate':report.delivered,'Citite':report.read,'Răspunsuri':report.replies,'Rată de răspuns':report.rate===null?'Indisponibilă':report.rate+'%','Interesați':report.interested,'Colaborări acceptate':report.accepted,'Nu colaborează':report.declined,'Decizie în așteptare':report.pendingDecision,'Drafturi acceptate':report.draftsSent,'Drafturi livrate':report.draftsDelivered,'Drafturi eșuate sau incerte':report.draftFailures,'Intervenții':report.escalations,'Reveniri':report.reminders,'RLV complete':report.rlvComplete,'RLV parțiale':report.rlvPartial}).map(([label,value])=><div key={label} className="rounded-lg bg-muted p-3">{label} <strong>{value}</strong></div>)}</div>
+            <div className={grid}>{Object.entries({'Selectate':report.selected,'În așteptare':report.pending,'Contactați pe WhatsApp':report.contacted,'Proprietăți cu apel direct':report.directCalls,'Livrate':report.delivered,'Citite':report.read,'Răspunsuri':report.replies,'Rată de răspuns':report.rate===null?'Indisponibilă':report.rate+'%','Interesați':report.interested,'Colaborări acceptate':report.accepted,'Nu colaborează':report.declined,'Decizie în așteptare':report.pendingDecision,'Drafturi acceptate':report.draftsSent,'Drafturi livrate':report.draftsDelivered,'Drafturi eșuate sau incerte':report.draftFailures,'Intervenții':report.escalations,'Reveniri':report.reminders,'RLV complete':report.rlvComplete,'RLV parțiale':report.rlvPartial}).map(([label,value])=><div key={label} className="rounded-lg bg-muted p-3">{label} <strong>{value}</strong></div>)}</div>
             <p>Cost decontat pentru invitații · {Object.entries(report.costs).map(([c,v])=>v.toFixed(4)+' '+c).join(', ')||'Nicio sumă decontată'}</p>
             <p>Cost estimat al analizelor Jarvis salvate · {report.aiCostUSD.toFixed(4)} USD</p>
             <FinancialResults result={report.financial}/>
@@ -1022,7 +1076,7 @@ export default function ProspectingWhatsApp() {
           <div className="wp-switch">{([[true,LayoutGrid,'Grilă'],[false,List,'Listă']] as const).map(([v,Icon,label])=><button key={label} aria-label={label} aria-pressed={gridView===v} onClick={()=>setGridView(v)}><Icon size={17}/></button>)}</div>
           </div>
         </div>
-        {sent&&<div className="wp-scopes">{([['','Toate'],['accepted','Colaborează'],['documents','Așteaptă documente'],['ready','Pregătite'],['attention','Necesită atenție'],['closed','Închise']] as const).map(([k,label])=><button key={k} aria-pressed={section===k} onClick={()=>showSection(k)}>{label} <b>{k?contacted.filter(r=>matchesSection(r,k)).length:contacted.length}</b></button>)}</div>}
+        {sent&&<div className="wp-scopes">{([['','Toate'],['calls','Apel direct'],['accepted','Colaborează'],['documents','Așteaptă documente'],['ready','Pregătite'],['attention','Necesită atenție'],['closed','Închise']] as const).map(([k,label])=><button key={k} aria-pressed={section===k} onClick={()=>showSection(k)}>{label} <b>{k?contacted.filter(r=>matchesSection(r,k)).length:contacted.length}</b></button>)}</div>}
         <div className="wp-filters">
           <div className="wp-toolbar">
             {searchBar}
@@ -1040,9 +1094,9 @@ export default function ProspectingWhatsApp() {
         </div>
         {!visible.length&&<div className="wp-empty">
           <div className="wp-deck" aria-hidden="true"><div><Villa/><b/><i/></div><span>{sent?<CheckCheck size={28}/>:<Plus size={28}/>}</span></div>
-          <div className="wp-empty-copy"><span className="wa-eyebrow">{filterCount||search||section?'REZULTATE':sent?'DUPĂ PRIMA INVITAȚIE':'SELECȚIA TA'}</span>
+          <div className="wp-empty-copy"><span className="wa-eyebrow">{filterCount||search||section?'REZULTATE':sent?'DUPĂ PRIMUL CONTACT':'SELECȚIA TA'}</span>
           <h3>{filterCount||search||section?'Nicio potrivire':sent?'Nicio proprietate prospectată încă':'Nu ai proprietăți adăugate încă'}</h3>
-          <p>{filterCount||search||section?'Schimbă sau elimină filtrele pentru a vedea mai multe proprietăți.':sent?'După ce WhatsApp acceptă invitația, proprietatea apare aici. Vei vedea separat dacă proprietarul acceptă colaborarea.':'În Anunțuri proprietari, apasă „Prospectare WhatsApp”. Proprietatea apare aici și ImoDeus începe preluarea telefonului.'}</p>
+          <p>{filterCount||search||section?'Schimbă sau elimină filtrele pentru a vedea mai multe proprietăți.':sent?'Aici apar proprietățile contactate prin WhatsApp și cele pentru care ai înregistrat un apel direct.':'În Anunțuri proprietari, apasă „Prospectare WhatsApp”. Proprietatea apare aici și ImoDeus începe preluarea telefonului.'}</p>
           {filterCount||search||section?<button className="wa-btn" onClick={clear}>Resetează filtrele</button>:sent?<button className="wa-btn" onClick={()=>go('added')}>Vezi proprietățile adăugate <ArrowRight size={16}/></button>:<div className="wt-actions"><Link href="/owner-listings" className="wa-btn wa-primary">Deschide anunțurile <ArrowRight size={16}/></Link>{data.admin&&<button className="wa-btn" onClick={()=>go('selection')}><SlidersHorizontal size={16}/>Selecție automată</button>}</div>}
           </div>
         </div>}

@@ -1,5 +1,5 @@
 import {listingOrigin,phoneListingUrl,missingLinkMessage} from './prospect-origin';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {isDemoAgencyId} from '@/lib/demo/guards';
 import {activeMember} from '@/lib/communications/prospecting/routing';
 import { prospectOwner, prospectPatch } from '@/lib/crm/prospect';
@@ -20,6 +20,7 @@ import { normalizeRomanianPhone } from '@/lib/owner-listings/phone';
 
 export async function updateProspect(context: Actor & { adminDb: Firestore }, body: {
   listingId: string; action: 'add' | 'remove' | 'retry' | 'whatsapp'; automatic?: boolean;
+  directCall?:boolean;
   stage?:'prospecting'|'taken'|'collaborates'|'does_not_collaborate'; expectedUpdatedAt?:string|null;
 }) {
   const manual = body.action==='whatsapp';
@@ -65,6 +66,11 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
         throw Object.assign(new Error('Anunțul s-a modificat. Reîncarcă pagina.'),{status:409});
       if(manual&&(!source.get('isCanonical')||source.get('publicationStatus')!=='ready'||source.get('ownerType')!=='owner'))
         throw Object.assign(new Error('Anunțul nu mai este disponibil în Anunțuri proprietari.'),{status:409});
+      if((enrollment||body.automatic)&&origin.needsOriginalLink&&!/^0[237]\d{8}$/.test(String(data.ownerPhone||''))){
+        const uid=prospect.get('uid')||context.uid;
+        const connection=await tx.get(context.adminDb.collection('ownerListingImoradarConnections').doc(createHash('sha256').update(context.agencyId+':'+uid).digest('hex')));
+        if(connection.get('status')==='connected')tx.update(connection.ref,{next:Date.now(),wake:randomUUID(),cursor:null});
+      }
       if(enrollment||body.automatic){
         data.whatsappProspecting=true;
         data.whatsappAgentId=prospect.get('uid')||context.uid;
@@ -85,24 +91,30 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
           ...(taken?prospectPatch(existing,{state:'taken'},context.uid,agentName,timestamp):
             {takenByAgentId:null,takenByAgentName:null,takenAt:null}),
           ...(!fresh.exists&&!enrollment&&!taken?{isFavoriteActive:false,createdAt:timestamp,createdBy:context.uid}:{})});
-        if(enrollment&&!prospect.exists) {
-          const phone=typeof data.ownerPhone==='string'?data.ownerPhone:'';
-          tx.create(item,{id:item.id,uid:assigned,assignment:'Selecție manuală',manual:true,addedAt:now,addedToProspects:true,
+        const direct=!!body.directCall&&!enrollment;
+        const call=direct?{directCallAt:timestamp,directCallBy:context.uid,
+          directCallAgent:agentName,contactChannel:'phone',removedFromQueue:false,paused:true,human:true}: {};
+        if(direct){
+          Object.assign(data,{calledByAgentId:context.uid,calledByAgentName:agentName,calledAt:timestamp});
+        }
+        if((enrollment||direct)&&!prospect.exists) {
+          const phone=direct?normalizeRomanianPhone(existing.ownerPhone||listing.ownerPhone||''):typeof data.ownerPhone==='string'?data.ownerPhone:'';
+          tx.create(item,{id:item.id,uid:assigned,assignment:direct?'Apel direct':'Selecție manuală',manual:true,addedAt:now,addedToProspects:!direct,
             propertyType:listing.propertyType||'',transactionType:listing.transactionType||'unknown',title:listing.title||'',
             source:listing.source||'',...origin,location:listing.location||'',image:source.get('imageUrl')||source.get('image')||'',
             link:listing.link||'',price:listing.price||'',postedAt:listing.postedAt||0,matches:0,reasons:{},score:0,
-            requestId:randomUUID(),phone,state:phone?'selected':'phone',nextCheck:now,decision,
-            human:alreadyDecided,paused:alreadyDecided,reason:alreadyDecided?'Decizie anterioară. Verifică înainte de reluare.':phone?'':data.phoneExtractionMessage});
-          tx.set(root,{nextRun:now},{merge:true});
+            requestId:randomUUID(),phone,state:direct?'called':phone?'selected':'phone',nextCheck:direct?now+86400000:now,decision,taken,
+            human:alreadyDecided,paused:alreadyDecided,reason:direct?'':alreadyDecided?'Decizie anterioară. Verifică înainte de reluare.':phone?'':data.phoneExtractionMessage,...call});
+          if(!direct)tx.set(root,{nextRun:now},{merge:true});
         } else if(prospect.exists) {
           // A manual correction supersedes the pending draft, never an opt-out or a previous delivery.
           const hold=!enrollment||alreadyDecided||!!prospect.get('jobId')||!!prospect.get('excluded')||!!prospect.get('closed');
-          tx.update(item,{decision,decisionAt:timestamp,decisionQuote:'',decisionMessage:'',manualDecisionBy:context.uid,
+          tx.update(item,{...call,...(direct&&!prospect.get('acceptedAt')?{state:'called',phone:prospect.get('phone')||normalizeRomanianPhone(existing.ownerPhone||listing.ownerPhone||'')}:{}),decision,decisionAt:timestamp,decisionQuote:'',decisionMessage:'',manualDecisionBy:context.uid,
             taken,documentVersion:(prospect.get('documentVersion')||0)+1,nextCheck:now,
-            ...(enrollment?{removedFromQueue:false,addedToProspects:true}:{}),
+            ...(enrollment?{removedFromQueue:false,addedToProspects:true,...(!prospect.get('acceptedAt')&&prospect.get('directCallAt')?{directCallAt:null,contactChannel:null,state:'selected',assignment:'Selecție manuală'}:{})}:{}),
             ...(hold?{human:true,paused:true,draft:'',replyState:'manual',followAt:0,reason:taken?'Preluat pentru publicare.':'Stare actualizată manual. Automatizarea este oprită.'}:{})});
         }
-        tx.create(root.collection('stageEvents').doc(),{listingId:item.id,stage:body.stage,uid:context.uid,at:timestamp});
+        tx.create(root.collection('stageEvents').doc(),{listingId:item.id,stage:body.stage,uid:context.uid,at:timestamp,directCall:direct});
       }
     }
     tx.set(favoriteRef, data, options);
