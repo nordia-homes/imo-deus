@@ -12,17 +12,20 @@ import { agencyCollection, nowIso } from '../server';
 import { stableId } from '../crypto';
 import type { Actor } from '../model';
 import { queueMessage } from '../outbound';
-import { eligibleListing, phoneClaim, previousContact, templateValues, workspace } from './dispatch';
+import { postedMillis, eligibleListing, phoneClaim, previousContact, templateValues, workspace } from './dispatch';
 import { inSchedule, type Settings } from './settings';
 
 export async function candidates(db: Firestore, agencyId: string, s: Settings, now: number) {
-  const [listings, buyers, portfolio] = await Promise.all([
+  const source=db.collection('ownerListings');
+  const [seconds,listings, buyers, portfolio] = await Promise.all([
+    source.where('postedAt','>=',Math.floor((now-s.maxAgeHours*3600000)/1000)).where('postedAt','<',1e11).orderBy('postedAt','desc').limit(300).get(),
     db.collection('ownerListings').where('postedAt','>=',now - s.maxAgeHours*3600000).orderBy('postedAt','desc').limit(300).get(),
     agencyCollection(db,agencyId,'contacts').where('contactType','==','Cumparator').get(),
     agencyCollection(db,agencyId,'properties').where('status','==','Activ').select('propertyType').get(),
   ]);
   const contacts = buyers.docs.map(d => ({...d.data(),id:d.id} as Contact));
-  const usable = listings.docs.filter(d => eligibleListing(d.data(),s,now));
+  const usable = [...seconds.docs,...listings.docs].filter(d => eligibleListing(d.data(),s,now))
+    .sort((a,b)=>postedMillis(b.get('postedAt'))-postedMillis(a.get('postedAt'))).slice(0,300);
   const types: Record<string,string> = {apartment:'Apartament',house:'Casa',land:'Teren',commercial:'Spatiu comercial'};
   const ranked = usable.map(doc => {
     const row = doc.data();
@@ -36,13 +39,13 @@ export async function candidates(db: Firestore, agencyId: string, s: Settings, n
       d.get('roomsValue') === row.roomsValue && d.get('searchCurrency') === row.searchCurrency)
       .map(d => Number(d.get('searchPrice'))).filter(n => n>0).sort((a,b) => a-b);
     const reasons = {
-      cereri:matches ? 30:0, recent:now-row.postedAt < 86400000 ? 25:0, zonă:s.zones ? 15:0,
+      cereri:matches ? 30:0, recent:now-postedMillis(row.postedAt) < 86400000 ? 25:0, zonă:s.zones ? 15:0,
       preț:price && comparable.length>=3 && price <= comparable[Math.floor(comparable.length/2)] ? 15:0,
       raritate:portfolio.docs.filter(d=>d.get('propertyType')===property.propertyType).length < 3 ? 10:0,
       complet:row.imageUrl && row.description && price ? 5:0,
     };
     return {id:doc.id,propertyType:row.propertyType||'',transactionType:row.transactionType || 'unknown',title:row.title || '',source:row.source,location:row.location || '',image:row.imageUrl || row.image || '',
-      link:row.link || '',price:row.price || '',postedAt:row.postedAt,matches,reasons,
+      link:row.link || '',price:row.price || '',postedAt:postedMillis(row.postedAt),matches,reasons,
       score:Object.values(reasons).reduce((a,b)=>a+b,0)};
   }).sort((a,b)=> b.score-a.score || b.postedAt-a.postedAt || a.id.localeCompare(b.id));
   if (!ranked.length) return [];
@@ -52,13 +55,13 @@ export async function candidates(db: Firestore, agencyId: string, s: Settings, n
   const [known,favorites,profiles,config]=await Promise.all([
     db.getAll(...ranked.map(row=>root.collection('items').doc(row.id))),
     db.getAll(...ranked.map(row=>agencyCollection(db,agencyId,'ownerListingFavorites').doc(row.id)),
-      {fieldMask:['takenByAgentId','contactOutcome','contactOutcomeByAgentId','reservedByAgentId','reservedAt','isFavoriteActive','wasRemovedFromFavorites','aiDoNotCall']}),
+      {fieldMask:['takenByAgentId','collaborationStatus','contactOutcome','contactOutcomeByAgentId','reservedByAgentId','reservedAt','isFavoriteActive','wasRemovedFromFavorites','aiDoNotCall']}),
     db.getAll(...agents.map(uid=>db.collection('users').doc(uid))),root.get(),
   ]);
   const active=new Set(profiles.filter(p=>activeMember(p.data(),agencyId)).map(p=>p.id));
   return ranked.flatMap((row,index)=>{
     const favorite=favorites[index].data() || {};
-    if(known[index].exists || favorite.isFavoriteActive===false || favorite.wasRemovedFromFavorites || favorite.aiDoNotCall) return [];
+    if(known[index].exists || favorite.takenByAgentId || favorite.collaborationStatus || favorite.isFavoriteActive===false || favorite.wasRemovedFromFavorites || favorite.aiDoNotCall) return [];
     const choice=assignAgent(s,row.location,now,active,config.get('rotation') || [],prospectOwner(favorite,now));
     return choice ? [{...row,...choice}] : [];
   });
@@ -82,9 +85,10 @@ export async function collectOne(db: Firestore, actor: Actor, s: Settings, revis
     const owner=prospectOwner(favorite.data() || {},now);
     const profile=await tx.get(db.collection('users').doc(candidate.uid));
     if(!activeMember(profile.data(),actor.agencyId) || (owner && owner!==candidate.uid) ||
-       (source.get('location') || '')!==candidate.location || favorite.get('isFavoriteActive')===false || favorite.get('aiDoNotCall')) return;
+       (source.get('location') || '')!==candidate.location || favorite.get('isFavoriteActive')===false || favorite.get('takenByAgentId') || favorite.get('collaborationStatus') || favorite.get('aiDoNotCall')) return;
     const rotation:string[]=(config.get('rotation') || []).filter((id:string)=>id!==candidate.uid).slice(-40);
     tx.update(root,{rotation:[...rotation,candidate.uid],selectedAt:[...times,now],lastSelection:now,nextSelection:now+3600000/s.selections});
+    tx.set(favorite.ref,{ownerListingId:item.id,whatsappProspecting:true,whatsappAgentId:candidate.uid,isFavoriteActive:true},{merge:true});
     tx.create(item,{...candidate,addedAt:now,state:'selected',nextCheck:now,requestId:randomUUID()});
   });
 }

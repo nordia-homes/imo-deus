@@ -16,7 +16,7 @@ import type { Property } from '@/lib/types';
 import type {InboxProperty} from '@/lib/communications/owner-inbox';
 import { useCommunications } from './useCommunications';
 
-type ApprovedTemplate={name:string;language:string;status:string;sendable?:boolean;bodyParameterCount:number;components?:{type:string;text?:string}[]};
+type ApprovedTemplate={valueKeys?:string[];design?:import('@/lib/communications/prospecting/template-design').Design;name:string;language:string;status:string;sendable?:boolean;bodyParameterCount:number;components?:{type:string;text?:string}[]};
 function OwnerProposal({proposal,busy,locked,approve}:{proposal:NonNullable<InboxProperty['proposal']>;busy:boolean;locked:boolean;approve:(body:string)=>void}){
   const [value,setValue]=useState(proposal.text);
   return <details className="mb-2 rounded-xl border border-emerald-100 bg-emerald-50 p-2 text-sm text-emerald-950">
@@ -242,8 +242,11 @@ export default function InboxWorkspace() {
     {loadingTemplates?<p role="status">Se încarcă șabloanele…</p>:templates.length?<select className={field+' w-full'} aria-label="Șablon WhatsApp" value={template} onChange={e=>{setTemplate(e.target.value);setParameters('');setEstimate('');}}>
       <option value="">Alege un șablon aprobat</option>{templates.map(t=><option key={t.name+'|'+t.language} value={t.name+'|'+t.language}>{t.name} · {t.language}</option>)}
     </select>:<p>{templateError||'Nu există șabloane aprobate și compatibile pentru acest număr.'}</p>}
-    {!!chosen?.bodyParameterCount&&<label className="block text-xs">{chosen.bodyParameterCount===1?'O valoare pentru șablon':chosen.bodyParameterCount+' valori, câte una pe rând'}<Textarea aria-label="Parametri șablon" className="mt-1 bg-white" value={parameters} onChange={e=>{setParameters(e.target.value);setEstimate('');}}/></label>}
+    {!!chosen?.bodyParameterCount&&<label className="block text-xs">{chosen.bodyParameterCount===1?'O valoare pentru șablon':chosen.bodyParameterCount+' valori, câte una pe rând'}{chosen.valueKeys?.length?' · '+chosen.valueKeys.join(' → '):''}<Textarea aria-label="Parametri șablon" className="mt-1 bg-white" value={parameters} onChange={e=>{setParameters(e.target.value);setEstimate('');}}/></label>}
+    {chosen?.design?.header&&<strong className="block text-xs">{chosen.design.header.text||'Fișier inclus · '+(chosen.design.header.filename||chosen.design.header.type)}</strong>}
     {preview&&<p className="whitespace-pre-wrap break-words rounded-xl rounded-tl-none bg-white p-3 shadow-sm">{preview}</p>}
+    {chosen?.design?.footer&&<p className="text-xs">{chosen.design.footer}</p>}
+    {chosen?.design?.buttons.map((b,i)=><div key={i} className="rounded-lg bg-white p-2 text-center text-xs text-teal-700">{b.text||(b.type==='copy_code'?'Copiază codul':'Solicită contactul')}{b.url?' · '+b.url:b.phone?' · '+b.phone:''}</div>)}
   </div>;
   const ownerTools=<>{locked&&!note&&<p className="mb-2 text-xs font-medium text-amber-800">Expedieri blocate · poți previzualiza șabloanele.</p>}
     {owner?.proposal&&selected&&!note&&!showTemplates&&<OwnerProposal key={owner.id+owner.proposal.replyId} proposal={owner.proposal} locked={locked} busy={busy} approve={body=>act(async()=>{

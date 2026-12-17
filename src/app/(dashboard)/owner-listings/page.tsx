@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AddPropertyDialog } from '@/components/properties/add-property-dialog';
-import { AiOutreachCallModal } from '@/components/ai-outreach/ai-outreach-call-modal';
+import { useWhatsAppStage } from '@/components/owner-listings/useWhatsAppStage';
 import { OwnerListingCard } from '@/components/owner-listings/owner-listing-card';
 import { OwnerListingHeader } from '@/components/owner-listings/owner-listing-header';
 import { OlxConnectionBanner } from '@/components/owner-listings/olx-connection-banner';
@@ -16,20 +16,19 @@ import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAgency } from '@/context/AgencyContext';
 import { useCollection, useFirestore, useMemoFirebase, useUser } from '@/firebase';
-import { executeCrmAction } from '@/lib/crm/client-actions';
 import { useToast } from '@/hooks/use-toast';
 import { getAgencyThemePreset } from '@/lib/theme';
 import { listOwnerListingScopes, resolveAgencyOwnerListingScope } from '@/lib/owner-listings/scope';
 import type { Property } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { collection, doc, orderBy, query } from 'firebase/firestore';
+import { collection, query } from 'firebase/firestore';
 import { Filter, RotateCcw } from 'lucide-react';
-import type { AiOutreachCall, AiOutreachOutcome } from '@/lib/ai-outreach/types';
+import {listingStage,type ProspectStage} from '@/components/owner-listings/types';
 import { normalizeRomanianPhone } from '@/lib/owner-listings/phone';
 
 const LISTINGS_PER_PAGE = 100;
 const RESERVATION_TTL_MS = 4 * 60 * 60 * 1000;
-type AiStatusFilter = 'all' | 'uncalled' | AiOutreachOutcome;
+type StageFilter = 'all'|'none'|ProspectStage;
 type DesktopOlxBridgeWindow = Window & {
   imodeusDesktop?: {
     getOlxPhoneNumber?: (input: { url: string }) => Promise<{ phone?: string; message?: string }>;
@@ -47,18 +46,15 @@ export default function OwnerListingsPage() {
   const [priceMin, setPriceMin] = useState('');
   const [priceMax, setPriceMax] = useState('');
   const [sourceFilter, setSourceFilter] = useState<SourceFilterValue | null>(null);
-  const [aiStatusFilter, setAiStatusFilter] = useState<AiStatusFilter>('all');
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all');
   const [selectedScopeKey, setSelectedScopeKey] = useState<string>('');
   const [hasSelectedScopeManually, setHasSelectedScopeManually] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [propertyToImport, setPropertyToImport] = useState<Partial<Property> | null>(null);
-  const [selectedAiListing, setSelectedAiListing] = useState<OwnerListing | null>(null);
-  const [localAiCalls, setLocalAiCalls] = useState<AiOutreachCall[]>([]);
+  const {changeStage,stageBusy}=useWhatsAppStage();
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
   const [isLoadingImport, setIsLoadingImport] = useState<string | null>(null);
-  const [isLoadingAiDetails, setIsLoadingAiDetails] = useState<string | null>(null);
-  const [isUpdatingProspecting, setIsUpdatingProspecting] = useState<string | null>(null);
   const [isUpdatingFavorite, setIsUpdatingFavorite] = useState<string | null>(null);
   const [currentTimestamp, setCurrentTimestamp] = useState(() => Date.now());
   const pageTopRef = useRef<HTMLDivElement | null>(null);
@@ -208,13 +204,8 @@ export default function OwnerListingsPage() {
     () => (agencyId ? query(collection(firestore, 'agencies', agencyId, 'ownerListingFavorites')) : null),
     [agencyId, firestore],
   );
-  const aiCallsQuery = useMemoFirebase(
-    () => (agencyId ? query(collection(firestore, 'agencies', agencyId, 'aiOutreachCalls'), orderBy('createdAt', 'desc')) : null),
-    [agencyId, firestore],
-  );
 
   const { data: favorites } = useCollection<OwnerListingFavorite>(favoritesQuery);
-  const { data: aiCalls } = useCollection<AiOutreachCall>(aiCallsQuery);
 
   const activeFavoriteIdsKey = useMemo(
     () => (favorites ?? [])
@@ -286,16 +277,6 @@ export default function OwnerListingsPage() {
     return map;
   }, [favorites]);
 
-  const aiCallsByListingId = useMemo(() => {
-    const map = new Map<string, AiOutreachCall>();
-    for (const call of [...localAiCalls, ...(aiCalls ?? [])]) {
-      const existing = map.get(call.ownerListingId);
-      if (!existing || new Date(call.createdAt).getTime() > new Date(existing.createdAt).getTime()) {
-        map.set(call.ownerListingId, call);
-      }
-    }
-    return map;
-  }, [aiCalls, localAiCalls]);
 
   const validFavoriteCount = useMemo(() => {
     if (typeof availableFavoriteCount === 'number') return availableFavoriteCount;
@@ -317,11 +298,9 @@ export default function OwnerListingsPage() {
     if (!Array.isArray(listings)) return [];
     let result = [...listings];
 
-    if (aiStatusFilter !== 'all') {
+    if (stageFilter !== 'all') {
       result = result.filter((listing) => {
-        const latestCall = aiCallsByListingId.get(listing.id);
-        const outcome = latestCall?.outcome || 'uncalled';
-        return outcome === aiStatusFilter;
+        return (listingStage(favoritesByListingId.get(listing.id))||'none')===stageFilter;
       });
     }
 
@@ -336,11 +315,11 @@ export default function OwnerListingsPage() {
     });
 
     return result;
-  }, [aiCallsByListingId, aiStatusFilter, listings]);
+  }, [favoritesByListingId, stageFilter, listings]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [aiStatusFilter, appliedSearchQuery, constructionYearFilter, currentScope?.key, priceMax, priceMin, propertyTypeFilter, roomsFilter, sourceFilter, transactionTypeFilter]);
+  }, [stageFilter, appliedSearchQuery, constructionYearFilter, currentScope?.key, priceMax, priceMin, propertyTypeFilter, roomsFilter, sourceFilter, transactionTypeFilter]);
 
   const hasServerRefinementFilters =
     Boolean(appliedSearchQuery.trim()) ||
@@ -350,11 +329,11 @@ export default function OwnerListingsPage() {
     constructionYearFilter !== 'all' ||
     Boolean(priceMin || priceMax);
   const totalPages =
-    aiStatusFilter === 'all' && typeof totalMatchingCount === 'number'
+    stageFilter === 'all' && typeof totalMatchingCount === 'number'
       ? Math.max(1, Math.ceil(totalMatchingCount / LISTINGS_PER_PAGE))
       : null;
   const displayedListingCount =
-    hasServerRefinementFilters && aiStatusFilter === 'all'
+    hasServerRefinementFilters && stageFilter === 'all'
       ? totalMatchingCount
       : totalListingCount;
   const safeCurrentPage = currentPage;
@@ -378,7 +357,7 @@ export default function OwnerListingsPage() {
     setPriceMin('');
     setPriceMax('');
     setSourceFilter(null);
-    setAiStatusFilter('all');
+    setStageFilter('all');
   };
 
   const handleScopeChange = (value: string) => {
@@ -450,216 +429,6 @@ export default function OwnerListingsPage() {
     }
   };
 
-  const handleAiBadgeClick = async (listing: OwnerListing) => {
-    if (!user) {
-      toast({ title: 'Autentificare necesara', description: 'Trebuie sa fii autentificat pentru apelul AI.' });
-      return;
-    }
-
-    const existingFavorite = favoritesByListingId.get(listing.id);
-    const hasOlxSource =
-      listing.source === 'olx' ||
-      /^OLX$/i.test(String(listing.originSourceLabel || '').trim()) ||
-      /https:\/\/(?:www\.)?olx\.ro\//i.test(String(listing.originSourceUrl || ''));
-    const hasPubli24Source =
-      listing.source === 'publi24' ||
-      /^Publi24$/i.test(String(listing.originSourceLabel || '').trim()) ||
-      /https:\/\/(?:www\.)?publi24\.ro\//i.test(String(listing.originSourceUrl || ''));
-    const requiresProspecting = hasOlxSource || hasPubli24Source;
-    if (requiresProspecting && (!existingFavorite || existingFavorite.isFavoriteActive === false)) {
-      toast({
-        title: 'Adauga anuntul in Prospectare',
-        description: 'Numerele OLX si Publi24 sunt disponibile numai pentru anunturile active in Prospectare.',
-      });
-      return;
-    }
-
-    setIsLoadingAiDetails(listing.id);
-
-    try {
-      let localOwnerPhone = normalizeRomanianPhone(existingFavorite?.ownerPhone);
-      let olxPhoneMessage = '';
-      let phoneResolutionLabel = localOwnerPhone ? 'Prospectarea agentiei' : '';
-      const desktopBridge = typeof window !== 'undefined' ? (window as DesktopOlxBridgeWindow).imodeusDesktop : undefined;
-      const hasDesktopOlxBridge = Boolean(!localOwnerPhone && listing.source === 'olx' && desktopBridge?.getOlxPhoneNumber);
-
-      if (hasDesktopOlxBridge && desktopBridge?.getOlxPhoneNumber) {
-        const localResult = await desktopBridge.getOlxPhoneNumber({ url: listing.link });
-        localOwnerPhone = normalizeRomanianPhone(localResult.phone);
-        olxPhoneMessage = localResult.message || '';
-        if (localOwnerPhone) {
-          phoneResolutionLabel = 'sesiunea OLX locala';
-        }
-      }
-
-      if (!localOwnerPhone && listing.source === 'olx') {
-        const token = await user.getIdToken(true);
-        const response = await fetch('/api/owner-listings/olx-phone', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ url: listing.link, listingId: listing.id, title: listing.title }),
-        });
-        const payload = await response.json().catch(() => ({}));
-        localOwnerPhone = normalizeRomanianPhone(payload.phone);
-        olxPhoneMessage = payload.message || olxPhoneMessage;
-        if (localOwnerPhone) {
-          phoneResolutionLabel = 'serviciul OLX';
-        }
-
-        if (!localOwnerPhone && payload.debug) {
-          console.info('OLX phone debug', payload.debug);
-        }
-      }
-
-      if (localOwnerPhone) {
-        const enrichedListing = {
-          ...listing,
-          ownerPhone: localOwnerPhone,
-        };
-
-        if (agencyId && existingFavorite && existingFavorite.isFavoriteActive !== false && localOwnerPhone !== normalizeRomanianPhone(existingFavorite.ownerPhone)) {
-          await executeCrmAction(user, { kind: 'update_prospect', listingId: listing.id, expectedUpdatedAt: existingFavorite.updatedAt || null, patch: { ownerPhone: localOwnerPhone } });
-        }
-
-        setSelectedAiListing(enrichedListing);
-        toast({
-          title: 'Telefon preluat',
-          description: `Numarul proprietarului a fost preluat din ${phoneResolutionLabel || 'anunt'}.`,
-        });
-        return;
-      }
-
-      if (requiresProspecting) {
-        if (hasPubli24Source) {
-          const token = await user.getIdToken(true);
-          await fetch('/api/owner-listings/prospecting', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ listingId: listing.id, action: 'retry' }),
-          });
-        }
-        toast({
-          title: 'Telefon in curs de preluare',
-          description:
-            olxPhoneMessage ||
-            'Telefonul va aparea automat in Prospectare imediat ce preluarea este finalizata.',
-        });
-        return;
-      }
-
-      const token = await user.getIdToken(true);
-      const response = await fetch('/api/owner-listings/import', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          source: listing.source,
-          url: listing.link,
-          listingId: listing.id,
-          ownerPhone: '',
-          sourceDescription: listing.description || '',
-        }),
-      });
-      const payload = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(payload.message || 'Nu am putut prelua telefonul din anunt.');
-      }
-
-      const ownerPhone =
-        payload.property?.ownerPhone ||
-        payload.detail?.contactPhone ||
-        payload.detail?.ownerPhone ||
-        '';
-      const enrichedListing = {
-        ...listing,
-        ownerPhone,
-        description: payload.property?.description || listing.description,
-      };
-
-      setSelectedAiListing(enrichedListing);
-
-      if (ownerPhone) {
-        toast({ title: 'Telefon preluat', description: 'Numarul proprietarului a fost pregatit pentru apelul AI.' });
-      } else {
-        toast({
-          title: 'Telefon negasit',
-          description:
-            olxPhoneMessage ||
-            'Am deschis apelul AI, dar anuntul nu a returnat un numar de telefon.',
-        });
-      }
-    } catch (error) {
-      setSelectedAiListing({ ...listing, ownerPhone: '' });
-      toast({
-        title: 'Preluare telefon esuata',
-        description: error instanceof Error ? error.message : 'Nu am putut prelua telefonul din anunt.',
-        variant: 'destructive',
-      });
-    } finally {
-      setIsLoadingAiDetails(null);
-    }
-  };
-
-  const handleToggleProspecting = async (listing: OwnerListing) => {
-    if (!agencyId) {
-      toast({ title: 'Agentia nu este disponibila', description: 'Mai incearca dupa ce se incarca profilul agentiei.' });
-      return;
-    }
-
-    const existingFavorite = favoritesByListingId.get(listing.id);
-    const isActive = Boolean(existingFavorite && existingFavorite.isFavoriteActive !== false);
-    if (!user) return;
-    setIsUpdatingProspecting(listing.id);
-    try {
-      const token = await user.getIdToken(true);
-      const response = await fetch('/api/owner-listings/prospecting', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          listingId: listing.id,
-          action: isActive ? 'remove' : 'add',
-        }),
-      });
-      const payload = await response.json().catch(() => ({})) as {
-        message?: string;
-        phoneExtractionMessage?: string;
-      };
-      if (!response.ok) throw new Error(payload.message || 'Nu am putut actualiza Prospectarea.');
-      toast(
-        isActive
-          ? {
-              title: 'Scos din Prospectare',
-              description: 'Istoricul si statusurile anuntului au fost pastrate.',
-            }
-          : {
-              title: existingFavorite ? 'Readaugat in Prospectare' : 'Adaugat in Prospectare',
-              description:
-                payload.phoneExtractionMessage ||
-                'Anuntul a fost adaugat in lista de prospectare.',
-            }
-      );
-    } catch (error) {
-      toast({
-        title: 'Actualizare esuata',
-        description: error instanceof Error ? error.message : 'Nu am putut actualiza Prospectarea.',
-        variant: 'destructive',
-      });
-    } finally {
-      setIsUpdatingProspecting(null);
-    }
-  };
 
   const handleToggleFavorite = async (listing: OwnerListing) => {
     if (!user || !agencyId) {
@@ -704,16 +473,6 @@ export default function OwnerListingsPage() {
     }
   };
 
-  const changeProspect = async (listing: OwnerListing, patch: { state?: 'reserved' | 'taken'; contactOutcome?: 'negative' | 'follow_up' }) => {
-    if (!agencyId || !user) return;
-    try {
-      await executeCrmAction(user, { kind: 'update_prospect', listingId: listing.id, expectedUpdatedAt: favoritesByListingId.get(listing.id)?.updatedAt || null, patch });
-      toast({ title: 'Status actualizat', description: patch.state === 'reserved' ? 'Anunțul este rezervat.' : patch.state === 'taken' ? 'Anunțul este preluat.' : patch.contactOutcome === 'negative' ? 'Anunțul este marcat negativ.' : 'Anunțul este trecut în follow-up.' });
-    } catch (error) { toast({ variant: 'destructive', title: 'Actualizarea a eșuat', description: error instanceof Error ? error.message : 'Încearcă din nou.' }); }
-  };
-  const handleSetReserved = (listing: OwnerListing) => changeProspect(listing, { state: 'reserved' });
-  const handleSetTaken = (listing: OwnerListing) => changeProspect(listing, { state: 'taken' });
-  const handleSetOutcome = (listing: OwnerListing, outcome: 'negative' | 'follow_up') => changeProspect(listing, { contactOutcome: outcome });
 
   const mobileFilterControls = (
     <div className="flex flex-col gap-6">
@@ -755,22 +514,18 @@ export default function OwnerListingsPage() {
       </div>
 
       <div>
-        <Label className="mb-2 block font-semibold">Status AI</Label>
-        <Select value={aiStatusFilter} onValueChange={(value) => setAiStatusFilter(value as AiStatusFilter)}>
+        <Label className="mb-2 block font-semibold">Stare proprietate</Label>
+        <Select value={stageFilter} onValueChange={(value) => setStageFilter(value as StageFilter)}>
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Toate statusurile AI</SelectItem>
-            <SelectItem value="uncalled">Nesunate</SelectItem>
-            <SelectItem value="queued">AI in asteptare</SelectItem>
-            <SelectItem value="calling">In apel</SelectItem>
-            <SelectItem value="collaborates">Colaboreaza</SelectItem>
-            <SelectItem value="does_not_collaborate">Nu colaboreaza</SelectItem>
-            <SelectItem value="call_later">Revino</SelectItem>
-            <SelectItem value="no_answer">Nu a raspuns</SelectItem>
-            <SelectItem value="invalid_number">Numar invalid</SelectItem>
-            <SelectItem value="do_not_call">Nu mai suna</SelectItem>
+            <SelectItem value="all">Toate stările</SelectItem>
+            <SelectItem value="none">Fără stare</SelectItem>
+            <SelectItem value="prospecting">În prospectare</SelectItem>
+            <SelectItem value="collaborates">Colaborează</SelectItem>
+            <SelectItem value="does_not_collaborate">Nu colaborează</SelectItem>
+            <SelectItem value="taken">Preluat</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -1024,21 +779,17 @@ export default function OwnerListingsPage() {
             </Button>
           </div>
           <div className="mt-3 flex max-w-xs items-center gap-2">
-            <Select value={aiStatusFilter} onValueChange={(value) => setAiStatusFilter(value as AiStatusFilter)}>
+            <Select value={stageFilter} onValueChange={(value) => setStageFilter(value as StageFilter)}>
               <SelectTrigger className={cn("h-11 rounded-2xl text-sm", isClassicTheme ? "border-white/20 bg-white/10 text-white" : "border-slate-200/80 bg-white/90")}>
-                <SelectValue placeholder="Status AI" />
+                <SelectValue placeholder="Stare proprietate" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">Toate statusurile AI</SelectItem>
-                <SelectItem value="uncalled">Nesunate</SelectItem>
-                <SelectItem value="queued">AI in asteptare</SelectItem>
-                <SelectItem value="calling">In apel</SelectItem>
-                <SelectItem value="collaborates">Colaboreaza</SelectItem>
-                <SelectItem value="does_not_collaborate">Nu colaboreaza</SelectItem>
-                <SelectItem value="call_later">Revino</SelectItem>
-                <SelectItem value="no_answer">Nu a raspuns</SelectItem>
-                <SelectItem value="invalid_number">Numar invalid</SelectItem>
-                <SelectItem value="do_not_call">Nu mai suna</SelectItem>
+            <SelectItem value="all">Toate stările</SelectItem>
+            <SelectItem value="none">Fără stare</SelectItem>
+            <SelectItem value="prospecting">În prospectare</SelectItem>
+            <SelectItem value="collaborates">Colaborează</SelectItem>
+            <SelectItem value="does_not_collaborate">Nu colaborează</SelectItem>
+            <SelectItem value="taken">Preluat</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1062,7 +813,7 @@ export default function OwnerListingsPage() {
             <SheetFooter className="shrink-0 border-t bg-background px-6 py-4">
               <Button onClick={() => setIsSheetOpen(false)} className="w-full">
                 Vezi {
-                  aiStatusFilter === 'all' && typeof totalMatchingCount === 'number'
+                  stageFilter === 'all' && typeof totalMatchingCount === 'number'
                     ? new Intl.NumberFormat('ro-RO').format(totalMatchingCount)
                     : filteredListings.length
                 } anunturi
@@ -1085,7 +836,7 @@ export default function OwnerListingsPage() {
         >
           {isLoading
             ? 'Cautam in toate anunturile disponibile...'
-            : aiStatusFilter === 'all' && typeof totalMatchingCount === 'number'
+            : stageFilter === 'all' && typeof totalMatchingCount === 'number'
               ? `${new Intl.NumberFormat('ro-RO').format(totalMatchingCount)} anunturi potrivite`
               : `${filteredListings.length} anunturi potrivite in pagina curenta`}
         </div>
@@ -1095,54 +846,26 @@ export default function OwnerListingsPage() {
         {filteredListings.length > 0 ? (
           paginatedListings.map((listing, index) => {
             const favorite = favoritesByListingId.get(listing.id);
-            const isProspecting = favorite?.isFavoriteActive !== false && Boolean(favorite);
-            const prospectingPhone = isProspecting
-              ? normalizeRomanianPhone(favorite?.ownerPhone)
-              : '';
-            const latestAiCall = aiCallsByListingId.get(listing.id);
-            const listingWithAi = latestAiCall
-              ? {
-                  ...listing,
-                  ownerPhone: prospectingPhone,
-                  latestAiCallId: latestAiCall.id,
-                  aiOutreachStatus: latestAiCall.status,
-                  aiOutreachOutcome: latestAiCall.outcome,
-                  aiOutreachUpdatedAt: latestAiCall.updatedAt,
-                  aiDoNotCall: latestAiCall.result?.doNotCall,
-                }
-              : {
-                  ...listing,
-                  ownerPhone: prospectingPhone,
-                  latestAiCallId: undefined,
-                  aiOutreachStatus: undefined,
-                  aiOutreachOutcome: undefined,
-                  aiOutreachUpdatedAt: undefined,
-                  aiDoNotCall: undefined,
-                };
+            const isProspecting=!!favorite?.whatsappProspecting&&favorite.isFavoriteActive!==false;
             return (
               <OwnerListingCard
                 key={listing.id || index}
-                listing={listingWithAi}
+                listing={listing}
                 adminClassic={isClassicTheme}
                 compactImportAction={isSidebarExpanded}
                 favoriteMeta={favorite ?? null}
                 currentAgentId={user?.uid ?? null}
                 currentTimestamp={currentTimestamp}
                 onImport={handleImport}
-                onToggleProspecting={handleToggleProspecting}
+                onToggleProspecting={row=>void changeStage(row,'prospecting',favorite,true)}
+                onStageChange={(row,stage)=>void changeStage(row,stage,favorite)}
+                canManageAll={userProfile?.role==='admin'}
                 onToggleFavorite={handleToggleFavorite}
-                onSetReserved={isProspecting ? handleSetReserved : undefined}
-                onSetTaken={isProspecting ? handleSetTaken : undefined}
-                onSetOutcome={isProspecting ? handleSetOutcome : undefined}
                 isProspecting={isProspecting}
                 isFavorite={favorite?.isSavedFavorite === true}
-                collaborationStatus={favorite?.collaborationStatus ?? null}
-                collaborationMode={favorite?.collaborationStatus ? 'readonly' : 'hidden'}
                 isLoadingImport={isLoadingImport === listing.id}
-                isLoadingAiDetails={isLoadingAiDetails === listing.id}
-                isUpdatingProspecting={isUpdatingProspecting === listing.id}
+                isUpdatingProspecting={stageBusy === listing.id}
                 isUpdatingFavorite={isUpdatingFavorite === listing.id}
-                onAiBadgeClick={handleAiBadgeClick}
               />
             );
           })
@@ -1168,13 +891,6 @@ export default function OwnerListingsPage() {
       ) : null}
 
       <AddPropertyDialog isOpen={isImportDialogOpen} onOpenChange={setIsImportDialogOpen} property={propertyToImport as Property | null} />
-      <AiOutreachCallModal
-        open={Boolean(selectedAiListing)}
-        onOpenChange={(open) => !open && setSelectedAiListing(null)}
-        listing={selectedAiListing}
-        latestCall={selectedAiListing ? aiCallsByListingId.get(selectedAiListing.id) ?? null : null}
-        onCallCreated={(call) => setLocalAiCalls((current) => [call, ...current.filter((item) => item.id !== call.id)])}
-      />
     </div>
   );
 }

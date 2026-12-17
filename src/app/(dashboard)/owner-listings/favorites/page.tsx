@@ -9,6 +9,7 @@ import type { OwnerListing, OwnerListingFavorite } from '@/components/owner-list
 import { AddPropertyDialog } from '@/components/properties/add-property-dialog';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useWhatsAppStage } from '@/components/owner-listings/useWhatsAppStage';
 import { useAgency } from '@/context/AgencyContext';
 import { useCollection, useFirestore, useMemoFirebase, useUser } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
@@ -21,7 +22,7 @@ export default function SavedOwnerListingsPage() {
   const [propertyToImport, setPropertyToImport] = useState<Partial<Property> | null>(null);
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
   const [isLoadingImport, setIsLoadingImport] = useState<string | null>(null);
-  const [isUpdatingProspecting, setIsUpdatingProspecting] = useState<string | null>(null);
+  const {changeStage,stageBusy}=useWhatsAppStage();
   const [isUpdatingFavorite, setIsUpdatingFavorite] = useState<string | null>(null);
   const [listings, setListings] = useState<OwnerListing[]>([]);
   const [isListingsLoading, setIsListingsLoading] = useState(true);
@@ -32,7 +33,7 @@ export default function SavedOwnerListingsPage() {
   const firestore = useFirestore();
   const { toast } = useToast();
   const { user } = useUser();
-  const { agency, agencyId, isAgencyLoading } = useAgency();
+  const { agency, agencyId, userProfile, isAgencyLoading } = useAgency();
   const isClassicTheme = getAgencyThemePreset(agency) === 'classic';
   const currentScope = useMemo(() => resolveAgencyOwnerListingScope(agency), [agency]);
 
@@ -193,46 +194,6 @@ export default function SavedOwnerListingsPage() {
     }
   };
 
-  const handleToggleProspecting = async (listing: OwnerListing) => {
-    if (!user) return;
-    const favorite = favorites?.find((entry) => (entry.ownerListingId || entry.id) === listing.id);
-    const isProspecting = Boolean(favorite && favorite.isFavoriteActive !== false);
-    setIsUpdatingProspecting(listing.id);
-
-    try {
-      const token = await user.getIdToken(true);
-      const response = await fetch('/api/owner-listings/prospecting', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          listingId: listing.id,
-          action: isProspecting ? 'remove' : 'add',
-        }),
-      });
-      const payload = await response.json().catch(() => ({})) as {
-        message?: string;
-        phoneExtractionMessage?: string;
-      };
-      if (!response.ok) throw new Error(payload.message || 'Nu am putut actualiza Prospectarea.');
-      toast({
-        title: isProspecting ? 'Scos din Prospectare' : 'Adaugat in Prospectare',
-        description: isProspecting
-          ? 'Anuntul ramane disponibil in Favorite.'
-          : payload.phoneExtractionMessage || 'Anuntul a fost adaugat in Prospectare WhatsApp.',
-      });
-    } catch (error) {
-      toast({
-        title: 'Actualizare esuata',
-        description: error instanceof Error ? error.message : 'Nu am putut actualiza Prospectarea.',
-        variant: 'destructive',
-      });
-    } finally {
-      setIsUpdatingProspecting(null);
-    }
-  };
 
   const handleImport = async (listing: OwnerListing) => {
     if (!user) {
@@ -314,7 +275,7 @@ export default function SavedOwnerListingsPage() {
       {favoriteEntries.length > 0 ? (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {favoriteEntries.map(({ favorite, listing }) => {
-            const isProspecting = favorite.isFavoriteActive !== false;
+            const isProspecting=!!favorite.whatsappProspecting&&favorite.isFavoriteActive!==false;
             return (
               <OwnerListingCard
                 key={favorite.id}
@@ -327,12 +288,13 @@ export default function SavedOwnerListingsPage() {
                 isProspecting={isProspecting}
                 isFavorite
                 onImport={handleImport}
-                onToggleProspecting={handleToggleProspecting}
+                onToggleProspecting={row=>void changeStage(row,'prospecting',favorite,true)}
+                onStageChange={(row,stage)=>void changeStage(row,stage,favorite)}
+                canManageAll={userProfile?.role==='admin'}
+                currentAgentId={user?.uid??null}
                 onToggleFavorite={handleToggleFavorite}
-                collaborationStatus={favorite.collaborationStatus ?? null}
-                collaborationMode={favorite.collaborationStatus ? 'readonly' : 'hidden'}
                 isLoadingImport={isLoadingImport === listing.id}
-                isUpdatingProspecting={isUpdatingProspecting === listing.id}
+                isUpdatingProspecting={stageBusy===listing.id}
                 isUpdatingFavorite={isUpdatingFavorite === listing.id}
               />
             );

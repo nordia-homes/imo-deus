@@ -1,3 +1,4 @@
+import {normalizeRomanianPhone} from '@/lib/owner-listings/phone';
 import { NextResponse } from 'next/server';
 import {formatAppHostingError} from '@/lib/firebase-app-hosting';
 import { randomUUID } from 'node:crypto';
@@ -22,7 +23,7 @@ import { deliveryAllowed, favoriteRef } from '@/lib/communications/prospecting/i
 import {accountOverview,saveAccount} from '@/lib/communications/prospecting/account';
 import {discoverBots} from '@/lib/communications/prospecting/discovery';
 import {testTemplateName} from '@/lib/communications/prospecting/collaboration';
-import {checkSavedAccount,provisionHook,submitTemplate,templateDraft} from '@/lib/communications/prospecting/platform-management';
+import {checkSavedAccount,provisionHook,submitTemplate,templateDraft,templateMedia,templateFile} from '@/lib/communications/prospecting/platform-management';
 import { connectWhatChimp } from '@/lib/communications/prospecting/whatchimp';
 
 export const runtime = 'nodejs';
@@ -36,7 +37,9 @@ async function handle(request: Request) {
   const personal = root.collection('agents').doc(uid);
   const items = root.collection('items');
   if (request.method === 'GET') {
-    const cursor = new URL(request.url).searchParams.get('cursor');
+    const q=new URL(request.url).searchParams;
+    if(q.has('templateFile'))return templateFile(db,ctx,q.get('connectionId')||'',q.get('templateFile')||'',q.get('origin')||undefined);
+    const cursor=q.get('cursor');
     const focus = new URL(request.url).searchParams.get('listingId');
     let query = (admin ? items : items.where('uid','==',uid)).orderBy('addedAt','desc');
     if (cursor) {
@@ -63,6 +66,10 @@ async function handle(request: Request) {
     }
     const chats = !admin ? page.filter(d=>d.get('conversationId')).map(d=>collectionFor(ctx,'conversations').doc(d.get('conversationId'))) : [];
     const hidden = new Set(chats.length ? (await db.getAll(...chats)).filter(c=>!c.exists || c.get('assigneeId') && c.get('assigneeId')!==uid).map(c=>c.id) : []);
+    // The portal resolves the number independently of the dispatch worker, including while locked.
+    const pending=page.filter(d=>!hidden.has(d.get('conversationId'))&&!d.get('test')&&!d.get('jobId')&&d.get('addedToProspects')&&!d.get('removedFromQueue'));
+    const contacts=new Map((pending.length?await db.getAll(...pending.map(d=>collectionFor(ctx,'ownerListingFavorites').doc(d.id)),
+      {fieldMask:['ownerPhone','phoneExtractionStatus','phoneExtractionMessage','isFavoriteActive','whatsappAgentId']}):[]).map(d=>[d.id,d]));
     return {admin,manager,account,uid,limit,used,own,available,next,lagSeconds:config.get('lagSeconds')||0,backlog:config.get('backlog')||0,
       deliveryAllowed:(admin||myTest) && await deliveryAllowed(db,agencyId,config.get('whatChimp')),
       liveAllowed:admin && Boolean(config.get('whatChimp.connectionId')) && await deliveryAllowed(db,agencyId,{...config.get('whatChimp'),mode:'live'}),
@@ -75,16 +82,21 @@ async function handle(request: Request) {
       version:config.get('version') || '',lastRun:config.get('lastRun'),nextRun:config.get('nextRun'),error:config.get('error'),
       agents:users.docs.filter(d=>['admin','agent'].includes(d.get('role'))).map(d=>({id:d.id,name:d.get('displayName') || d.get('name') || d.id})),
       connections:connections.filter(c=>(admin || c.provider==='whatchimp')&&c.channel==='whatsapp' && c.status==='connected'),
-      items:page.filter(d=>!hidden.has(d.get('conversationId'))).map(d=>{
+      items:page.filter(d=>!hidden.has(d.get('conversationId'))&&!d.get('removedFromQueue')).map(d=>{
         const {finance,financeVersion,...row}=d.data();
-        return {...row,id:d.id,...(admin?{finance,financeVersion}:{})};
+        const f=contacts.get(d.id);
+        const live=f?.exists&&f.get('isFavoriteActive')&&(!f.get('whatsappAgentId')||f.get('whatsappAgentId')===row.uid);
+        const phone=live?normalizeRomanianPhone(f.get('ownerPhone')):'';
+        return {...row,...(live?{phone,phoneStatus:f.get('phoneExtractionStatus')||'',phoneInfo:f.get('phoneExtractionMessage')||'',
+          ...(phone&&row.state==='phone'?{state:'selected',reason:''}:{})}:{}),id:d.id,...(admin?{finance,financeVersion}:{})};
       }),
       cursor:rows.size>50 ? rows.docs[49].id : null};
   }
   if(request.headers.get('content-type')?.includes('multipart/form-data')) {
-    if(Number(request.headers.get('content-length'))>11*1024*1024) throw new CommunicationError('PDF prea mare.');
+    if(Number(request.headers.get('content-length'))>16*1024*1024) throw new CommunicationError('Fișier prea mare.');
     const form=await request.formData();
     const file=form.get('file');
+    if(form.get('action')==='templateMedia'&&file&&typeof file!=='string')return templateMedia(db,ctx,String(form.get('connectionId')),file);
     if(!file || typeof file==='string' || form.get('confirmed')!=='true') throw new CommunicationError('Confirmă că documentul este un draft fără date personale.');
     return setDraft(db,ctx,String(form.get('scope')),file);
   }
@@ -120,7 +132,7 @@ async function handle(request: Request) {
   }
   if (action==='report') return report(db,agencyId,body);
   if(['listTemplates','saveTemplateDraft','deleteTemplateDraft'].includes(action))return templateDraft(db,ctx,body);
-  if(action==='submitTemplate')return submitTemplate(db,ctx,body);
+  if(action==='submitTemplate'||action==='previewTemplate')return submitTemplate(db,ctx,body);
   if(action==='checkSavedAccount')return checkSavedAccount(db,ctx,String(body.connectionId));
   if(action==='provisionHook')return provisionHook(db,ctx,String(body.connectionId));
   if(action==='connect'){
@@ -233,7 +245,7 @@ async function handle(request: Request) {
   return {saved:true};
 }
 async function endpoint(request:Request) {
-  try {return NextResponse.json(await handle(request),{headers:{'Cache-Control':'no-store'}});}
+  try {const value=await handle(request);return value instanceof Response?value:NextResponse.json(value,{headers:{'Cache-Control':'no-store'}});}
   catch (error) {
     if (error instanceof CommunicationError) return NextResponse.json({message:error.message},{status:error.status});
     if (error instanceof z.ZodError) return NextResponse.json({message:error.issues[0]?.message || 'Date incorecte.'},{status:400});

@@ -9,7 +9,8 @@ import { OwnerListingCard } from '@/components/owner-listings/owner-listing-card
 import { OwnerListingFavoriteEditor } from '@/components/owner-listings/owner-listing-favorite-editor';
 import { OwnerListingHeader } from '@/components/owner-listings/owner-listing-header';
 import { OlxConnectionBanner } from '@/components/owner-listings/olx-connection-banner';
-import type { CollaborationStatus, OwnerListing, OwnerListingFavorite } from '@/components/owner-listings/types';
+import { useWhatsAppStage } from '@/components/owner-listings/useWhatsAppStage';
+import type { OwnerListing, OwnerListingFavorite } from '@/components/owner-listings/types';
 import { AddPropertyDialog } from '@/components/properties/add-property-dialog';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -35,6 +36,7 @@ export default function FavoriteOwnerListingsPage() {
   const [missingFavoriteListingsCount, setMissingFavoriteListingsCount] = useState(0);
   const [favoriteReloadKey, setFavoriteReloadKey] = useState(0);
   const [phoneRetryListingId, setPhoneRetryListingId] = useState<string | null>(null);
+  const {changeStage,stageBusy}=useWhatsAppStage();
   const [isUpdatingProspecting, setIsUpdatingProspecting] = useState<string | null>(null);
   const [isUpdatingFavorite, setIsUpdatingFavorite] = useState<string | null>(null);
   const firestore = useFirestore();
@@ -288,10 +290,6 @@ export default function FavoriteOwnerListingsPage() {
     }
   };
 
-  const handleSetCollaborationStatus = async (listing: OwnerListing, status: CollaborationStatus | null) => {
-    try { await executeCrmAction(user, { kind: 'update_prospect', listingId: listing.id, expectedUpdatedAt: activeFavorites.find(row => (row.ownerListingId || row.id) === listing.id)?.updatedAt || null, patch: { collaborationStatus: status } }); }
-    catch (error) { toast({ title: 'Actualizare eșuată', description: error instanceof Error ? error.message : 'Încearcă din nou.', variant: 'destructive' }); }
-  };
 
   const handleImport = async (listing: OwnerListing) => {
     if (!user) {
@@ -345,20 +343,6 @@ export default function FavoriteOwnerListingsPage() {
     catch (error) { toast({ title: 'Actualizare eșuată', description: error instanceof Error ? error.message : 'Încearcă din nou.', variant: 'destructive' }); }
   };
 
-  const handleSetReserved = async (listingId: string) => {
-    try { await executeCrmAction(user, { kind: 'update_prospect', listingId, expectedUpdatedAt: activeFavorites.find(row => (row.ownerListingId || row.id) === listingId)?.updatedAt || null, patch: { state: 'reserved' } }); toast({ title: 'Anunț rezervat' }); }
-    catch (error) { toast({ title: 'Status blocat', description: error instanceof Error ? error.message : 'Încearcă din nou.', variant: 'destructive' }); }
-  };
-
-  const handleSetTaken = async (listingId: string) => {
-    try { await executeCrmAction(user, { kind: 'update_prospect', listingId, expectedUpdatedAt: activeFavorites.find(row => (row.ownerListingId || row.id) === listingId)?.updatedAt || null, patch: { state: 'taken' } }); toast({ title: 'Lead preluat' }); }
-    catch (error) { toast({ title: 'Status blocat', description: error instanceof Error ? error.message : 'Încearcă din nou.', variant: 'destructive' }); }
-  };
-
-  const handleSetOutcome = async (listingId: string, outcome: 'negative' | 'follow_up') => {
-    try { await executeCrmAction(user, { kind: 'update_prospect', listingId, expectedUpdatedAt: activeFavorites.find(row => (row.ownerListingId || row.id) === listingId)?.updatedAt || null, patch: { contactOutcome: outcome } }); toast({ title: 'Status actualizat' }); }
-    catch (error) { toast({ title: 'Status blocat', description: error instanceof Error ? error.message : 'Încearcă din nou.', variant: 'destructive' }); }
-  };
 
   if (isAgencyLoading || isFavoriteListingsLoading || isFavoritesLoading) {
     return (
@@ -408,21 +392,18 @@ export default function FavoriteOwnerListingsPage() {
                 favoriteMeta={favorite}
                 currentAgentId={user?.uid ?? null}
                 currentTimestamp={currentTimestamp}
-                isProspecting
+                isProspecting={!!favorite.whatsappProspecting&&favorite.isFavoriteActive!==false}
                 isFavorite={favorite.isSavedFavorite === true}
                 onImport={handleImport}
-                onToggleProspecting={handleToggleProspecting}
+                onToggleProspecting={row=>void changeStage(row,'prospecting',favorite,true)}
+                onStageChange={(row,stage)=>void changeStage(row,stage,favorite)}
+                canManageAll={userProfile?.role==='admin'}
                 onToggleFavorite={handleToggleFavorite}
-                onSetReserved={() => handleSetReserved(listing.id)}
-                onSetTaken={() => handleSetTaken(listing.id)}
-                onSetOutcome={(selectedListing, outcome) => handleSetOutcome(selectedListing.id, outcome)}
-                collaborationStatus={favorite.collaborationStatus ?? null}
-                collaborationMode="interactive"
-                onSetCollaborationStatus={handleSetCollaborationStatus}
                 isLoadingImport={isLoadingImport === listing.id}
-                isUpdatingProspecting={isUpdatingProspecting === listing.id}
+                isUpdatingProspecting={isUpdatingProspecting === listing.id||stageBusy===listing.id}
                 isUpdatingFavorite={isUpdatingFavorite === listing.id}
               />
+              <Button variant="ghost" size="sm" disabled={!!isUpdatingProspecting||!!stageBusy} onClick={()=>{if(window.confirm('Scoți proprietatea din prospectare și oprești automatizarea?'))handleToggleProspecting(listing);}}>Scoate din prospectare</Button>
               {!normalizeRomanianPhone(favorite.ownerPhone) &&
               ['failed', 'unavailable', 'awaiting_connection'].includes(
                 favorite.phoneExtractionStatus || ''

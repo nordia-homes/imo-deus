@@ -4,6 +4,7 @@ import { CommunicationError } from './server';
 import { graph } from './meta';
 
 export type WhatsAppTemplate = {
+  valueKeys?:string[];
   name: string; language: string; status: string; category: string;
   components?: Array<{ type: string; text?: string; format?: string; buttons?: Array<{ type: string; text?: string; url?: string }> }>;
 };
@@ -19,6 +20,7 @@ export function bodyParameterCount(template: WhatsAppTemplate): number | null {
     if (type === 'BUTTONS' && component.buttons?.some(button => /{{\d+}}/.test(button.url || ''))) return null;
   }
   const body = components.find(component => component.type.toUpperCase() === 'BODY');
+  if(template.valueKeys?.length)return template.valueKeys.length;
   if (!body) return 0;
   const indexes = [...(body.text || '').matchAll(/{{(\d+)}}/g)].map(match => Number(match[1]));
   const count = Math.max(0, ...indexes);

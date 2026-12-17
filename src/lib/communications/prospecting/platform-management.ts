@@ -1,5 +1,7 @@
 import type {Firestore} from 'firebase-admin/firestore';
 import {z} from 'zod';
+import {scanPlan} from './plan-scanner';
+import {draftSchema,designError,providerParts} from './template-design';
 import {createHmac} from 'node:crypto';
 import type {Actor} from '../model';
 import {agencyCollection,CommunicationError,nowIso} from '../server';
@@ -65,30 +67,74 @@ export async function provisionHook(db:Firestore,actor:Actor,id:string){
   });
   return {ready:true};
 }
+export function checkTemplateFile(bytes:Buffer,mime:string){
+  const type=mime==='image/png'&&bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'?'image':
+    mime==='image/jpeg'&&bytes.subarray(0,3).toString('hex')==='ffd8ff'?'image':
+    mime==='application/pdf'&&bytes.subarray(0,5).toString()==='%PDF-'&&bytes.subarray(-2048).includes('%%EOF')?'document':
+    mime==='video/mp4'&&bytes.subarray(4,8).toString()==='ftyp'?'video':null;
+  if(!type||bytes.length>(type==='image'?5:15)*1024*1024)throw new CommunicationError('Alege o fotografie JPG/PNG de maximum 5 MB sau un PDF ori MP4 de maximum 15 MB.');
+  return type;
+}
+export async function templateMedia(db:Firestore,actor:Actor,id:string,file:File){
+  const {token,channel,ref}=await managed(db,actor,id);
+  if(!file.size||file.size>15*1024*1024)throw new CommunicationError('Fișierul trebuie să aibă cel mult 15 MB.');
+  const bytes=Buffer.from(await file.arrayBuffer()),type=checkTemplateFile(bytes,file.type);
+  await scanPlan(bytes,file.type);
+  const filename=file.name.replace(/[\x00-\x1f/\\]/g,'').slice(-200);
+  const encoded=bytes.toString('base64');
+  const media=await platform(token,'/media','POST',{file:encoded,mime_type:file.type,filename},stableId('template-media',channel,filename,encoded));
+  if(!/^med_[A-Za-z0-9]+$/.test(media.id))throw new CommunicationError('WhatChimp nu a confirmat fișierul.',502);
+  await ref.collection('templateMedia').doc(media.id).set({channel,type,filename,uid:actor.uid,at:nowIso()});
+  return {type,filename,example:media.id};
+}
+export async function templateFile(db:Firestore,actor:Actor,channelId:string,mediaId:string,origin?:string){
+  const {token,channel,ref}=await managed(db,actor,channelId);
+  if(!/^med_[A-Za-z0-9]{1,128}$/.test(mediaId))throw new CommunicationError('Fișier invalid.');
+  const link=await ref.collection('templateMedia').doc(mediaId).get();
+  if(link.get('channel')!==channel){
+    const t=origin&&/^tpl_[A-Za-z0-9]{1,128}$/.test(origin)?await platform(token,'/templates/'+origin):null;
+    if(!t?.channel_ids?.includes(channel)||t.header?.example?.id!==mediaId)throw new CommunicationError('Acces refuzat.',403);
+  }
+  const res=await fetch('https://api.whatchimp.com/v1/media/'+mediaId,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+  if(!res.ok||Number(res.headers.get('content-length'))>15*1024*1024)throw new CommunicationError('Fișierul nu mai este disponibil.',404);
+  const bytes=Buffer.from(await res.arrayBuffer()),mime=res.headers.get('content-type')?.split(';')[0]||'';
+  checkTemplateFile(bytes,mime);
+  return new Response(new Uint8Array(bytes),{headers:{'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+    'Content-Disposition':'attachment','Content-Security-Policy':"default-src 'none'; sandbox"}});
+}
 export async function submitTemplate(db:Firestore,actor:Actor,body:unknown){
-  const input=z.object({connectionId:z.string(),providerId:z.string().regex(/^tpl_[A-Za-z0-9]+$/).optional(),
-    updatedAt:z.string().datetime({offset:true}).optional(),name:z.string().regex(/^[a-z][a-z0-9_]{1,99}$/),
-    body:z.string().trim().min(1).max(1024).refine(v=>!/[{}]/.test(v))}).parse(body);
-  const {channel,root,token}=await managed(db,actor,input.connectionId);
+  const input=draftSchema.extend({connectionId:z.string(),action:z.enum(['submitTemplate','previewTemplate']).default('submitTemplate')}).parse(body);
+  const issue=designError(input);
+  if(issue)throw new CommunicationError(issue);
+  const {channel,root,token,ref}=await managed(db,actor,input.connectionId);
+  const preview=input.action==='previewTemplate',h=input.header;
+  if(h&&h.type!=='text'&&h.example){
+    const registered=await ref.collection('templateMedia').doc(h.example).get();
+    if(registered.get('channel')!==channel||registered.get('type')!==h.type){
+      const source=h.origin?await platform(token,'/templates/'+h.origin):null;
+      if(!source?.channel_ids?.includes(channel)||source.header?.type!==h.type||source.header?.example?.id!==h.example)
+        throw new CommunicationError('Reîncarcă fișierul pentru acest număr WhatsApp.',409);
+    }
+  }
+  const parts=providerParts(input),suffix=preview?'/preview':'';
   let result;
   if(input.providerId){
-    if(root.get('whatChimp.mode')!=='locked'||root.get('settings.paused')===false)
+    if(!preview&&(root.get('whatChimp.mode')!=='locked'||root.get('settings.paused')===false))
       throw new CommunicationError('Oprește testul și automatizările înainte să editezi șablonul.',409);
     const path='/templates/'+input.providerId;
     const t=await platform(token,path);
-    if(t.id!==input.providerId||t.name!==input.name||!normalizePlatformTemplate(t,channel).editable||
-      !input.updatedAt||t.updated_at!==input.updatedAt)
+    if(t.id!==input.providerId||t.name!==input.name||t.language!==input.language||!normalizePlatformTemplate(t,channel).editable||
+      !input.updatedAt||t.updated_at!==input.updatedAt||input.category!==t.category)
       throw new CommunicationError('Versiune schimbată, în verificare sau incompatibilă. Reîncarcă șabloanele.',409);
-    result=await platform(token,path,'PATCH',{expected_updated_at:input.updatedAt,body:input.body});
+    result=await platform(token,path+suffix,preview?'POST':'PATCH',{expected_updated_at:input.updatedAt,...parts});
   }else{
-    result=await platform(token,'/templates','POST',{channel_id:channel,name:input.name,body:input.body,language:'ro',category:'marketing'},
-      stableId('template',channel,input.name,input.body));
+    const payload={channel_id:channel,name:input.name,language:input.language,category:input.category,...parts};
+    result=await platform(token,'/templates'+suffix,'POST',payload,preview?undefined:stableId('template',channel,JSON.stringify(payload)));
   }
+  if(preview)return {valid:result.valid===true,warnings:(result.warnings||[]).slice(0,5).map((w:any)=>String(w.message||w.problem||'').slice(0,240)),issues:(result.problems||result.errors||result.issues||[]).slice(0,8).map((e:any)=>String(e.message||e.problem||'Verifică șablonul.').slice(0,260))};
   if(!result.id||result.name!==input.name)throw new CommunicationError('Sincronizează lista înainte de a reîncerca.',502);
   return {status:String(result.status).toUpperCase()};
 }
-const draftSchema=z.object({name:z.string().trim().max(100),body:z.string().trim().min(1).max(1024),
-  providerId:z.string().regex(/^tpl_[A-Za-z0-9]+$/).optional(),updatedAt:z.string().max(50).optional()});
 export async function templateDraft(db:Firestore,actor:Actor,body:any){
   const user=await db.collection('users').doc(actor.uid).get();
   if(!activeMember(user.data(),actor.agencyId)||!['admin','agent'].includes(actor.role||'')||user.get('role')!==actor.role)

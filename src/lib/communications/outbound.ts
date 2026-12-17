@@ -67,7 +67,8 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
   if (conversation.channel === 'storia') throw new CommunicationError('Continuă răspunsul pe Storia.');
   const inWindow = withinResponseWindow(conversation.lastInboundAt);
   let category = 'service';
-  let renderedText = input.text;
+  let renderedText = input.text, templateRevision='';
+  let valueKeys:string[]=[];
   let templateComponents: Array<Record<string, unknown>> = [];
   if (!inWindow && !input.template) throw new CommunicationError('Fereastra de răspuns a expirat. Pentru WhatsApp selectează un șablon aprobat.');
   if (conversation.channel === 'whatsapp') {
@@ -93,9 +94,15 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
     const templates = connection.provider === 'whatchimp' ? await whatChimpTemplates(connection.externalId, token) : await listWhatsAppTemplates(connection.parentId || '', token, input.template.name);
     const template = templates.find(t => t.name === input.template!.name && t.language === input.template!.language && t.status === 'APPROVED');
     if (!template) throw new CommunicationError('Șablonul nu este aprobat pentru limba aleasă.');
+    if(connection.provider==='whatchimp'&&connection.externalId.startsWith('ch_')){
+      const versioned=template as typeof template & {design?:unknown;providerId?:string};
+      valueKeys=template.valueKeys||[];
+      templateRevision=stableId(versioned.providerId||'',JSON.stringify(versioned.design||template.components),JSON.stringify(valueKeys));
+    }
     const expectedParameters = bodyParameterCount(template);
     if (expectedParameters === null) throw new CommunicationError('Acest șablon conține componente pe care editorul nu le poate completa.');
     if (input.template.parameters.length !== expectedParameters) throw new CommunicationError(`Șablonul necesită ${expectedParameters} parametri în corpul mesajului.`);
+    if(input.template.parameters.some(p=>!p.trim()))throw new CommunicationError('Completează toate variabilele șablonului.');
     renderedText = renderTemplateBody(template, input.template.parameters);
     templateComponents = templateSendComponents(template, input.template.parameters);
     category = template.category.toLowerCase();
@@ -113,7 +120,7 @@ export async function estimateSend(db: Firestore, actor: Actor, conversation: Co
 
   const body = input.template ? { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: 'template', template: { name: input.template.name, language: { code: input.template.language }, ...(templateComponents.length ? { components: templateComponents } : {}) } } : { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: 'text', text: { body: input.text } };
   const mediaBody = attachment ? { messaging_product: 'whatsapp', to: conversation.externalParticipantId, type: attachment.type, [attachment.type]: { link: attachment.url, ...(input.text ? { caption: input.text } : {}), ...(attachment.type === 'document' ? { filename: attachment.name } : {}) } } : null;
-  return { wc:connection.provider==='whatchimp', amount: rate.amountMicros as number, currency: rate.currency as string, category, renderedText, rateId: rate.id as string, body: mediaBody || body };
+  return { templateRevision,valueKeys,wc:connection.provider==='whatchimp', amount: rate.amountMicros as number, currency: rate.currency as string, category, renderedText, rateId: rate.id as string, body: mediaBody || body };
 }
 export type Workflow = { goodbye?:boolean;requestPlan?:boolean;follow?:FollowKind; notice?:string; documentVersion?:number; renew?:boolean; contractId?:string; listingId: string; revision: string; replyId?: string; version?: number; approved?: boolean };
 export async function queueMessage(db: Firestore, actor: Actor, id: string, body: unknown, preview = false, workflow?: Workflow) {
@@ -217,7 +224,7 @@ export async function queueMessage(db: Firestore, actor: Actor, id: string, body
     } else if (conversation.channel === 'whatsapp' && conversation.ownerListingId) {
       tx.set(conversationRef, { humanTakeover: true }, {merge:true});
     }
-    tx.create(job, { ...(gateId?{gateId}:{}), ...(workflow ? { workflow } : {}), agencyId: actor.agencyId, uid: actor.uid, conversationId: id, connectionId: conversation.connectionId, input, recipientRevision: recipient,
+    tx.create(job, { ...(estimate.templateRevision?{templateRevision:estimate.templateRevision}:{}), ...(gateId?{gateId}:{}), ...(workflow ? { workflow } : {}), agencyId: actor.agencyId, uid: actor.uid, conversationId: id, connectionId: conversation.connectionId, input, recipientRevision: recipient,
       ...(binding ? { viewingConfirmation: binding } : {}), estimate: { amount: estimate.amount, currency: estimate.currency, rateId: estimate.rateId }, budgetId: budgetRef.id, budgetSettled: false, status: 'queued', createdAt: nowIso() });
   });
   return queued || { messageId: jobId, status: 'queued' };
@@ -409,8 +416,8 @@ export async function drainOutbound(db: Firestore) {
       await assertCurrentRecipientEligibility(db, actor, latestConversation, job.input, estimate.category);
       if(job.workflow?.follow && (!validReminder(job.workflow.follow,estimate.renderedText) || (job.input.template && estimate.category!=='marketing')))
         throw new CommunicationError('Reverifică șablonul revenirii.');
-      if(job.gateId && job.input.template && (await messageRef.get()).get('text')!==estimate.renderedText)
-        throw new CommunicationError('Textul șablonului a fost modificat după confirmare.',409);
+      if(job.gateId && job.input.template && ((job.templateRevision||'')!==(estimate.templateRevision||'')||(await messageRef.get()).get('text')!==estimate.renderedText))
+        throw new CommunicationError('Șablonul s-a modificat după confirmare. Verifică textul, antetul și butoanele.',409);
       if(job.workflow && !job.workflow.replyId && !job.workflow.follow && !job.workflow.notice && (estimate.category!=='marketing'||!asksCollaboration(estimate.renderedText)))
         throw new CommunicationError('Șablonul nu mai solicită acordul de colaborare.');
       const link=job.workflow?.contractId ? await draftLink(job.agencyId,job.workflow.contractId):null;
@@ -427,7 +434,7 @@ export async function drainOutbound(db: Firestore) {
       if(connection.provider==='whatchimp' || job.gateId) await checkDestination(db,latestConversation,actor.uid,undefined,job.gateId||'');
       attempted = true;
       const response = connection.provider === 'whatchimp'
-        ? { message_id: await sendWhatChimp(connection, token, latestConversation.externalParticipantId, job.input,row.id) }
+        ? { message_id: await sendWhatChimp(connection, token, latestConversation.externalParticipantId, {...job.input,valueKeys:estimate.valueKeys},row.id) }
         : await graph(`/${connection.externalId}/messages`, token, { ...estimate.body, ...(connection.channel === 'whatsapp' ? { biz_opaque_callback_data: receiptCorrelation(row.id, connection.id) } : {}) });
       const externalId = response.messages?.[0]?.id || response.message_id;
       if (!externalId) throw new Error('Platforma nu a returnat identificatorul mesajului.');

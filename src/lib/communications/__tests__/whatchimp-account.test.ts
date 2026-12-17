@@ -118,6 +118,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('agent account',()=>{
       if(path==='/webhook_endpoints'){created++;hook={...JSON.parse(String(o.body)),id:'we_mock',secret:'whsec_fake',status:'on'};return Response.json(hook);}
       if(path==='/webhook_endpoints/we_mock')return Response.json(hook);
       if(path==='/templates'&&o.method==='GET')return Response.json({data:[],has_more:false});
+      if(path==='/templates/preview')return Response.json({valid:true,problems:[],warnings:[]});
       if(path.startsWith('/templates'))return Response.json({...template,status:o.method==='GET'?'approved':'pending'});
       throw Error('Unexpected');
     });
@@ -139,6 +140,15 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('agent account',()=>{
     expect(await templateDraft(db,other,{action:'listTemplates'})).toEqual({drafts:[]});
     await expect(templateDraft(db,actor,{...saved,action:'deleteTemplateDraft',savedAt:'stale'})).rejects.toThrow();
     await expect(submitTemplate(db,other,draft)).rejects.toThrow();
+    const rich={...draft,footer:'Nordia Homes',header:{type:'document',example:'med_file',filename:'prezentare.pdf'},buttons:[{type:'quick_reply',text:'Da'}]};
+    await expect(submitTemplate(db,actor,rich)).rejects.toThrow('Reîncarcă fișierul');
+    await db.collection('agencies').doc(actor.agencyId).collection('channelConnections').doc(connected.id).collection('templateMedia').doc('med_file').set({channel:'ch_mock',type:'document'});
+    const stored=await templateDraft(db,actor,{...rich,action:'saveTemplateDraft'});
+    expect(stored).toMatchObject({header:rich.header,buttons:rich.buttons,footer:rich.footer});
+    expect(await submitTemplate(db,actor,{...rich,action:'previewTemplate'})).toMatchObject({valid:true});
+    const previewCall=f.mock.calls.at(-1)!;
+    expect(previewCall[0]).toContain('/templates/preview');
+    expect(JSON.parse(String(previewCall[1]?.body))).toMatchObject({header:{type:'document',example:'med_file'},buttons:rich.buttons});
     expect(await submitTemplate(db,actor,draft)).toEqual({status:'PENDING'});
     await expect(submitTemplate(db,actor,{...draft,providerId:template.id})).rejects.toThrow();
     expect(await submitTemplate(db,actor,{...draft,providerId:template.id,updatedAt:template.updated_at})).toEqual({status:'PENDING'});

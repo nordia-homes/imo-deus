@@ -20,12 +20,17 @@ export function phoneClaim(db: Firestore, agencyId: string, phone: string) {
 export function templateValues(s: Settings, listing: DocumentData) {
   return s.variables.map(key => String(listing[key] || '').trim());
 }
+// Portal feeds use Unix seconds. Historical imports and isolated fixtures may use milliseconds.
+export function postedMillis(value:unknown){
+  const n=Number(value);
+  return Number.isFinite(n)&&n>0?(n<1e11?n*1000:n):0;
+}
 export function eligibleListing(row: DocumentData | undefined, settings: Settings, now: number) {
   if (!row?.isCanonical || row.publicationStatus !== 'ready' || row.ownerType !== 'owner') return false;
   const price = row.searchPrice ?? row.priceValue;
   const text = (String(row.title) + ' ' + String(row.description || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const zones = settings.zones.toLowerCase().split(',').map(z => z.trim()).filter(Boolean);
-  return settings.sources.includes(row.source) && Number(row.postedAt) >= now - settings.maxAgeHours * 3600000
+  return settings.sources.includes(row.source) && postedMillis(row.postedAt) >= now - settings.maxAgeHours * 3600000
     && (settings.transaction === 'all' || settings.transaction === row.transactionType)
     && (settings.property === 'all' || settings.property === row.propertyType)
     && (!settings.minPrice || price >= settings.minPrice) && (!settings.maxPrice || (price > 0 && price <= settings.maxPrice))

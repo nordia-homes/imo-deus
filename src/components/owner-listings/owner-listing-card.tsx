@@ -8,9 +8,7 @@ import { ro } from 'date-fns/locale';
 import {
   ArrowDownToLine,
   BedDouble,
-  Bot,
   Calendar,
-  CheckCircle2,
   Clock,
   Home,
   Loader2,
@@ -18,16 +16,20 @@ import {
   Phone,
   Rocket,
   Ruler,
-  UserCheck,
-  XCircle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import type { CollaborationStatus, OwnerListing, OwnerListingContactOutcome, OwnerListingFavorite } from '@/components/owner-listings/types';
+import type { OwnerListing, OwnerListingFavorite } from '@/components/owner-listings/types';
 import { extractPrice, extractRoomsValue, formatAreaValue, formatPriceNumber, isListingNew } from '@/components/owner-listings/utils';
-import { getAiOutreachOutcomeMeta } from '@/lib/ai-outreach/status';
+import {listingStage,type ProspectStage} from './types';
+const stages = [
+  ['prospecting','În prospectare','#2456cb'],
+  ['collaborates','Colaborează','#08774c'],
+  ['does_not_collaborate','Nu colaborează','#c12c4f'],
+  ['taken','Preluat','#743dc5'],
+] as const;
 import { normalizeRomanianPhone } from '@/lib/owner-listings/phone';
 
 function FavoriteHeartIcon({ filled = false }: { filled?: boolean }) {
@@ -46,54 +48,41 @@ function FavoriteHeartIcon({ filled = false }: { filled?: boolean }) {
 
 type OwnerListingCardProps = {
   listing: OwnerListing;
+  onStageChange?:(listing:OwnerListing,stage:ProspectStage)=>void;
+  canManageAll?:boolean;
   favoriteMeta?: OwnerListingFavorite | null;
   currentAgentId?: string | null;
   currentTimestamp?: number;
-  collaborationStatus?: CollaborationStatus | null;
   isProspecting?: boolean;
   isFavorite?: boolean;
   isLoadingImport?: boolean;
-  isLoadingAiDetails?: boolean;
   isUpdatingProspecting?: boolean;
   isUpdatingFavorite?: boolean;
-  collaborationMode?: 'hidden' | 'readonly' | 'interactive';
   showImportAction?: boolean;
   compactImportAction?: boolean;
   adminClassic?: boolean;
   onImport?: (listing: OwnerListing) => void;
   onToggleProspecting?: (listing: OwnerListing) => void;
   onToggleFavorite?: (listing: OwnerListing) => void;
-  onSetCollaborationStatus?: (listing: OwnerListing, status: CollaborationStatus | null) => void;
-  onSetReserved?: (listing: OwnerListing) => void;
-  onSetTaken?: (listing: OwnerListing) => void;
-  onSetOutcome?: (listing: OwnerListing, outcome: OwnerListingContactOutcome) => void;
-  onAiBadgeClick?: (listing: OwnerListing) => void;
 };
 
 export function OwnerListingCard({
   listing,
+  onStageChange,canManageAll,
   favoriteMeta,
   currentAgentId,
   currentTimestamp,
-  collaborationStatus,
   isProspecting = false,
   isFavorite = false,
   isLoadingImport = false,
-  isLoadingAiDetails = false,
   isUpdatingProspecting = false,
   isUpdatingFavorite = false,
-  collaborationMode = 'readonly',
   showImportAction = true,
   compactImportAction = false,
   adminClassic = false,
   onImport,
   onToggleProspecting,
   onToggleFavorite,
-  onSetCollaborationStatus,
-  onSetReserved,
-  onSetTaken,
-  onSetOutcome,
-  onAiBadgeClick,
 }: OwnerListingCardProps) {
   const locationDisplay = useMemo(() => {
     if (!listing.location) {
@@ -151,17 +140,8 @@ export function OwnerListingCard({
     ? 'border-white bg-white text-slate-950 shadow-[0_16px_30px_-20px_rgba(0,0,0,0.78)]'
     : 'border-white bg-white text-slate-950 shadow-[0_14px_26px_-22px_rgba(0,0,0,0.95)]';
   const showNewBadge = isListingNew(listing);
-  const aiOutcomeMeta = getAiOutreachOutcomeMeta(listing.aiOutreachOutcome);
-  const aiBadgeLabel = listing.aiOutreachOutcome && listing.aiOutreachOutcome !== 'uncalled' ? aiOutcomeMeta.shortLabel : 'Apel AI';
-  const aiBadgeClassName = {
-    neutral: 'border-white/75 bg-white text-slate-800',
-    pending: 'border-amber-200 bg-amber-400 text-amber-950',
-    info: 'border-blue-200 bg-blue-500 text-white',
-    success: 'border-emerald-200 bg-emerald-500 text-white',
-    danger: 'border-rose-200 bg-rose-500 text-white',
-    warning: 'border-orange-200 bg-orange-500 text-white',
-    muted: 'border-slate-200 bg-slate-800 text-white',
-  }[aiOutcomeMeta.tone];
+  const stage=listingStage(favoriteMeta);
+  const stageColor=stages.find(entry=>entry[0]===stage)?.[2]||'#27364e';
 
   let displayPrice = 'Pret negociabil';
   if (listing.price) {
@@ -185,8 +165,6 @@ export function OwnerListingCard({
     if (favoriteMeta?.reservedByAgentName) return 'reserved';
     return 'none';
   }, [favoriteMeta, isReservationExpired]);
-  const canShowWorkflowActions = Boolean(onSetReserved || onSetTaken || onSetOutcome);
-  const outcomeValue = favoriteMeta?.contactOutcome ?? 'none';
   const statusOwnerAgentId =
     activeWorkflowStatus === 'reserved'
       ? favoriteMeta?.reservedByAgentId
@@ -196,30 +174,6 @@ export function OwnerListingCard({
           ? favoriteMeta?.contactOutcomeByAgentId
           : null;
   const canInteractWithStatus = activeWorkflowStatus === 'none' || activeWorkflowStatus === 'expired_reserved' || statusOwnerAgentId === currentAgentId;
-  const workflowDescription = useMemo(() => {
-    if (activeWorkflowStatus === 'expired_reserved' && favoriteMeta?.reservedByAgentName) {
-      return `Rezervarea lui ${favoriteMeta.reservedByAgentName} a expirat. Anuntul este disponibil din nou.`;
-    }
-
-    if (activeWorkflowStatus === 'reserved' && favoriteMeta?.reservedByAgentName) {
-      return `Proprietate rezervata de ${favoriteMeta.reservedByAgentName}`;
-    }
-
-    if (activeWorkflowStatus === 'taken' && favoriteMeta?.takenByAgentName) {
-      return `Proprietate preluata de ${favoriteMeta.takenByAgentName}`;
-    }
-
-    if (activeWorkflowStatus === 'follow_up') {
-      const agentName = favoriteMeta?.contactOutcomeByAgentName || favoriteMeta?.reservedByAgentName;
-      return agentName ? `Follow-up necesar pentru ${agentName}` : 'Follow-up necesar';
-    }
-
-    if (activeWorkflowStatus === 'negative') {
-      return 'Indisponibil pentru colaborare';
-    }
-
-    return '';
-  }, [activeWorkflowStatus, favoriteMeta]);
   const showRemovedFavoriteWarning = Boolean(favoriteMeta?.wasRemovedFromFavorites && !favoriteMeta?.isFavoriteActive);
   const phoneProviderLabel =
     listing.source === 'publi24' ||
@@ -231,7 +185,7 @@ export function OwnerListingCard({
     isProspecting && favoriteMeta?.isFavoriteActive !== false
       ? normalizeRomanianPhone(favoriteMeta?.ownerPhone || listing.ownerPhone)
       : '';
-  const effectivePhoneExtractionStatus = !isFavorite
+  const effectivePhoneExtractionStatus = !isFavorite && !isProspecting
     ? undefined
     : prospectingPhone
       ? 'available'
@@ -278,65 +232,6 @@ export function OwnerListingCard({
     }
   })();
 
-  const collaborationButtons =
-    collaborationMode === 'hidden' ? null : (
-      <div className="flex items-center gap-2 rounded-full border border-white/20 bg-slate-950/55 px-2 py-2 shadow-[0_18px_34px_-24px_rgba(15,23,42,0.95)] backdrop-blur-md">
-        {collaborationMode === 'readonly' ? (
-          collaborationStatus === 'collaborates' ? (
-            <div className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#93c5fd] bg-[#2563eb] text-white shadow-[0_0_0_2px_rgba(147,197,253,0.38),0_18px_38px_-18px_rgba(37,99,235,0.95)]">
-              <CheckCircle2 className="h-4.5 w-4.5" />
-            </div>
-          ) : collaborationStatus === 'does_not_collaborate' ? (
-            <div className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-400/70 bg-rose-500 text-white shadow-[0_14px_30px_-22px_rgba(244,63,94,0.92)]">
-              <XCircle className="h-4.5 w-4.5" />
-            </div>
-          ) : null
-        ) : (
-          <>
-            <button
-              type="button"
-              title="Proprietarul colaboreaza"
-              disabled={collaborationMode !== 'interactive'}
-              onClick={() =>
-                collaborationMode === 'interactive' && onSetCollaborationStatus
-                  ? onSetCollaborationStatus(listing, collaborationStatus === 'collaborates' ? null : 'collaborates')
-                  : undefined
-              }
-              className={cn(
-                'inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors',
-                collaborationStatus === 'collaborates'
-                  ? 'border-[#93c5fd] bg-[#2563eb] text-white shadow-[0_0_0_2px_rgba(147,197,253,0.38),0_18px_38px_-18px_rgba(37,99,235,0.95)]'
-                  : 'border-white/12 bg-white/10 text-white/78',
-                collaborationMode === 'interactive' ? 'hover:border-[#bfdbfe] hover:bg-[#1d4ed8]' : 'cursor-default',
-              )}
-            >
-              <CheckCircle2 className="h-4.5 w-4.5" />
-            </button>
-
-            <button
-              type="button"
-              title="Proprietarul nu colaboreaza"
-              disabled={collaborationMode !== 'interactive'}
-              onClick={() =>
-                collaborationMode === 'interactive' && onSetCollaborationStatus
-                  ? onSetCollaborationStatus(listing, collaborationStatus === 'does_not_collaborate' ? null : 'does_not_collaborate')
-                  : undefined
-              }
-              className={cn(
-                'inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors',
-                collaborationStatus === 'does_not_collaborate'
-                  ? 'border-rose-400/70 bg-rose-500 text-white shadow-[0_14px_30px_-22px_rgba(244,63,94,0.92)]'
-                  : 'border-white/12 bg-white/10 text-white/78',
-                collaborationMode === 'interactive' ? 'hover:border-rose-300 hover:bg-rose-500/90' : 'cursor-default',
-              )}
-            >
-              <XCircle className="h-4.5 w-4.5" />
-            </button>
-          </>
-        )}
-      </div>
-    );
-
   return (
     <Card
       className={cn(
@@ -381,26 +276,19 @@ export function OwnerListingCard({
             ) : null}
           </div>
 
-          <div className="absolute bottom-3 left-3 flex max-w-[calc(100%-9rem)] items-center">
-            <button
-              type="button"
-              title="Pregateste apel AI"
-              disabled={isLoadingAiDetails}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onAiBadgeClick?.(listing);
-              }}
-              className={cn(
-                'inline-flex min-w-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] shadow-[0_18px_34px_-22px_rgba(15,23,42,0.95)] backdrop-blur transition-transform hover:scale-[1.02]',
-                aiBadgeClassName,
-                isLoadingAiDetails && 'cursor-wait opacity-85',
-              )}
-            >
-              {isLoadingAiDetails ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Bot className="h-3.5 w-3.5 shrink-0" />}
-              <span className="truncate">{aiBadgeLabel}</span>
-            </button>
-          </div>
+          {onStageChange&&<div className="absolute bottom-3 left-3 max-w-[calc(100%-8rem)]">
+            <Select value={stage||''} disabled={isUpdatingProspecting||(!canManageAll&&(!canInteractWithStatus||!!favoriteMeta?.whatsappAgentId&&favoriteMeta.whatsappAgentId!==currentAgentId))}
+              onValueChange={value=>onStageChange(listing,value as ProspectStage)}>
+              <SelectTrigger aria-label={'Starea proprietății · '+listing.title}
+                className="h-9 min-w-0 gap-1 rounded-full border border-white/40 px-3 text-xs font-semibold !text-white shadow-lg [&>svg]:opacity-100"
+                style={{backgroundColor:stageColor}}>
+                <SelectValue placeholder="Alege starea"/>
+              </SelectTrigger>
+              <SelectContent>{stages.map(([value,label,color])=><SelectItem key={value} value={value}>
+                <span className="inline-flex items-center gap-2"><i className="size-2 rounded-full" style={{background:color}}/>{label}</span>
+              </SelectItem>)}</SelectContent>
+            </Select>
+          </div>}
 
           <div
             className="absolute bottom-3 right-3 inline-flex min-h-7 items-center justify-center whitespace-nowrap rounded-full border border-slate-200 !bg-white px-3.5 py-1.5 text-[13px] font-semibold leading-4 tracking-[0.015em] !text-[#172033] antialiased shadow-[0_10px_24px_-14px_rgba(15,23,42,0.9),inset_0_1px_0_rgba(255,255,255,1)]"
@@ -427,7 +315,6 @@ export function OwnerListingCard({
             </button>
           </div>
 
-          {collaborationButtons ? <div className="absolute bottom-12 right-3">{collaborationButtons}</div> : null}
         </div>
 
         <div className="space-y-3 p-4">
@@ -482,7 +369,7 @@ export function OwnerListingCard({
                   type="button"
                   variant={isProspecting ? 'default' : 'outline'}
                   size="sm"
-                  title={isProspecting ? 'Scoate din Prospectare WhatsApp' : 'Adauga in Prospectare WhatsApp'}
+                  title={isProspecting ? 'Deschide fișa din Prospectare WhatsApp' : 'Adaugă în Prospectare WhatsApp'}
                   aria-pressed={isProspecting}
                   onClick={() => onToggleProspecting(listing)}
                   disabled={isUpdatingProspecting}
@@ -544,75 +431,6 @@ export function OwnerListingCard({
             </div>
           ) : null}
 
-          {canShowWorkflowActions ? (
-            <div className={cn("flex items-center gap-2 border-t pt-3", adminClassic ? "border-white/12" : "border-white/10")}>
-              <Button
-                type="button"
-                variant={activeWorkflowStatus === 'reserved' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => onSetReserved?.(listing)}
-                disabled={!canInteractWithStatus}
-                className={cn(
-                  'h-10 shrink-0 rounded-full px-4 text-[12px]',
-                  activeWorkflowStatus === 'reserved'
-                    ? '!border-emerald-400 !bg-emerald-500 !text-white shadow-[0_16px_34px_-20px_rgba(34,197,94,0.95)] hover:!bg-emerald-500'
-                    : adminClassic
-                      ? 'border-white/15 bg-white/10 text-white hover:bg-white/15'
-                      : 'border-white/15 bg-white/5 text-stone-100 hover:bg-white/10',
-                )}
-              >
-                Rezervat
-              </Button>
-
-              <Button
-                type="button"
-                variant={activeWorkflowStatus === 'taken' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => onSetTaken?.(listing)}
-                disabled={!canInteractWithStatus}
-                className={cn(
-                  'h-10 shrink-0 rounded-full px-4 text-[12px]',
-                  activeWorkflowStatus === 'taken'
-                    ? '!border-emerald-400 !bg-emerald-500 !text-white shadow-[0_16px_34px_-20px_rgba(34,197,94,0.95)] hover:!bg-emerald-500'
-                    : adminClassic
-                      ? 'border-white/15 bg-white/10 text-white hover:bg-white/15'
-                      : 'border-white/15 bg-white/5 text-stone-100 hover:bg-white/10',
-                )}
-              >
-                Preluat
-              </Button>
-
-              <Select
-                value={outcomeValue}
-                onValueChange={(value) => value !== 'none' && onSetOutcome?.(listing, value as OwnerListingContactOutcome)}
-                disabled={!canInteractWithStatus}
-              >
-                <SelectTrigger
-                  className={cn(
-                    'h-10 min-w-0 flex-1 rounded-full border-white/15 text-[12px] text-stone-100',
-                    activeWorkflowStatus === 'follow_up'
-                      ? '!border-emerald-300 !bg-emerald-500 !text-white shadow-[0_16px_34px_-20px_rgba(34,197,94,0.95)]'
-                      : activeWorkflowStatus === 'negative'
-                        ? '!border-emerald-300 !bg-emerald-500 !text-white shadow-[0_16px_34px_-20px_rgba(34,197,94,0.95)]'
-                        : adminClassic
-                          ? 'bg-white/10'
-                          : 'bg-white/5',
-                  )}
-                >
-                  <SelectValue placeholder="Status final" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Status</SelectItem>
-                  <SelectItem value="negative">Negativ</SelectItem>
-                  <SelectItem value="follow_up">Follow-up</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          ) : null}
-
-          {workflowDescription ? (
-            <p className={cn('text-[12px]', activeWorkflowStatus === 'expired_reserved' ? 'text-amber-300' : adminClassic ? 'text-white/80' : 'text-stone-300')}>{workflowDescription}</p>
-          ) : null}
 
           {showRemovedFavoriteWarning ? (
             <p className="text-[12px] font-medium text-rose-400">

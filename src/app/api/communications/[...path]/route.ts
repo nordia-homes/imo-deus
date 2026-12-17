@@ -1,4 +1,5 @@
 import { canReadConversation, type Conversation } from '@/lib/communications/model';
+import {formatAppHostingError} from '@/lib/firebase-app-hosting';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { agencyCollection, addNote, CommunicationError, connectionList, context, getConversation, linkContact, listConversations, listMessages, migrateStoria, nowIso, startContactConversation, updateConversation } from '@/lib/communications/server';
@@ -106,6 +107,9 @@ async function handle(request: NextRequest, route: RouteContext) {
     } else throw new CommunicationError('Acțiune indisponibilă.', 404);
     return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
+    const failure=formatAppHostingError(error);
+    if(failure.status===401||failure.status===403)return NextResponse.json({message:failure.status===401?'Autentificare necesară.':'Acces refuzat.',
+      ...(queueRequest?{queueOutcome:'not_queued'}:{})},{status:failure.status,headers:{'Cache-Control':'no-store'}});
     const status = error instanceof CommunicationError ? error.status : error instanceof z.ZodError ? 400 : 500;
     // Queue validation rejections cannot represent a provider send; infrastructure errors remain uncertain.
     const rejected = queueRequest && [400, 402, 403, 404, 409].includes(status);

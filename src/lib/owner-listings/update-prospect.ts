@@ -1,4 +1,7 @@
-import { prospectOwner } from '@/lib/crm/prospect';
+import {randomUUID} from 'node:crypto';
+import {isDemoAgencyId} from '@/lib/demo/guards';
+import {activeMember} from '@/lib/communications/prospecting/routing';
+import { prospectOwner, prospectPatch } from '@/lib/crm/prospect';
 import { FieldValue } from 'firebase-admin/firestore';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Actor } from '@/lib/communications/model';
@@ -53,8 +56,14 @@ function getPubli24Url(listing: OwnerListingSummary) {
 }
 
 export async function updateProspect(context: Actor & { adminDb: Firestore }, body: {
-  listingId: string; action: 'add' | 'remove' | 'retry'; automatic?: boolean;
+  listingId: string; action: 'add' | 'remove' | 'retry' | 'whatsapp'; automatic?: boolean;
+  stage?:'prospecting'|'taken'|'collaborates'|'does_not_collaborate'; expectedUpdatedAt?:string|null;
 }) {
+  const manual = body.action==='whatsapp';
+  if(!/^[^/]{1,200}$/.test(body.listingId)||/^wc-test-|^\.{1,2}$/.test(body.listingId)||manual&&(!body.stage||isDemoAgencyId(context.agencyId)))
+    throw Object.assign(new Error('Anunț indisponibil pentru prospectare.'),{status:400});
+  const root=context.adminDb.collection('whatsappProspecting').doc(context.agencyId);
+  const item=root.collection('items').doc(body.listingId);
   const listingRef = context.adminDb.collection('ownerListings').doc(body.listingId);
   const favoriteRef = context.adminDb
     .collection('agencies')
@@ -79,8 +88,60 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
     const member = await tx.get(context.adminDb.collection('users').doc(context.uid));
     const owner = prospectOwner(fresh.data() || {}, Date.now());
     if (member.data()?.agencyId !== context.agencyId || member.data()?.role !== context.role || !['agent', 'admin'].includes(context.role || '')) throw Object.assign(new Error('Acces revocat.'), { status: 403 });
+    if(body.automatic&&(fresh.get('collaborationStatus')||fresh.get('takenByAgentId')))throw Object.assign(new Error('Există deja o decizie pentru această proprietate.'),{status:409});
     if ((body.automatic || context.role !== 'admin') && owner && owner !== context.uid) throw Object.assign(new Error('Prospectul este atribuit altui agent.'), { status: 403 });
     if (fresh.exists !== favoriteSnapshot.exists || (fresh.updateTime && favoriteSnapshot.updateTime && !fresh.updateTime.isEqual(favoriteSnapshot.updateTime))) throw Object.assign(new Error('Prospectul s-a modificat. Reîncarcă înainte de salvare.'), { status: 409 });
+    const enrollment = manual&&body.stage==='prospecting';
+    if(manual || body.automatic || fresh.get('whatsappProspecting')){
+      const prospect=await tx.get(item);
+      const source=await tx.get(listingRef);
+      if(!activeMember(member.data(),context.agencyId)||prospect.exists&&prospect.get('uid')!==context.uid&&context.role!=='admin')
+        throw Object.assign(new Error('Anunțul aparține altui agent.'),{status:403});
+      if(!source.exists || source.updateTime?.isEqual(listingSnapshot.updateTime!)!==true || manual&&body.expectedUpdatedAt!==undefined&&
+        (fresh.get('updatedAt')||null)!==body.expectedUpdatedAt)
+        throw Object.assign(new Error('Anunțul s-a modificat. Reîncarcă pagina.'),{status:409});
+      if(manual&&(!source.get('isCanonical')||source.get('publicationStatus')!=='ready'||source.get('ownerType')!=='owner'))
+        throw Object.assign(new Error('Anunțul nu mai este disponibil în Anunțuri proprietari.'),{status:409});
+      if(enrollment||body.automatic){
+        data.whatsappProspecting=true;
+        data.whatsappAgentId=prospect.get('uid')||context.uid;
+      }
+      if(body.action==='remove'&&prospect.exists) {
+        data.whatsappProspecting=false;
+        tx.update(item,{excluded:true,paused:true,human:true,removedFromQueue:true,nextCheck:Date.now()+86400000});
+      }
+      if(manual){
+        const decision=body.stage==='taken'?fresh.get('collaborationStatus')||'pending':enrollment?'pending':body.stage!;
+        const now=Date.now();
+        const alreadyDecided=!!(fresh.get('collaborationStatus')||fresh.get('takenByAgentId'));
+        const assigned=prospect.get('uid')||context.uid;
+        const taken=body.stage==='taken';
+        Object.assign(data,{ownerListingId:body.listingId,updatedBy:context.uid,updatedAt:timestamp,
+          firestoreUpdatedAt:FieldValue.serverTimestamp(),collaborationStatus:decision==='pending'?null:decision,
+          whatsappStatusChangedAt:timestamp,whatsappStatusChangedBy:context.uid,
+          ...(taken?prospectPatch(existing,{state:'taken'},context.uid,agentName,timestamp):
+            {takenByAgentId:null,takenByAgentName:null,takenAt:null}),
+          ...(!fresh.exists&&!enrollment&&!taken?{isFavoriteActive:false,createdAt:timestamp,createdBy:context.uid}:{})});
+        if(enrollment&&!prospect.exists) {
+          const phone=typeof data.ownerPhone==='string'?data.ownerPhone:'';
+          tx.create(item,{id:item.id,uid:assigned,assignment:'Selecție manuală',manual:true,addedAt:now,addedToProspects:true,
+            propertyType:listing.propertyType||'',transactionType:listing.transactionType||'unknown',title:listing.title||'',
+            source:listing.source||'',location:listing.location||'',image:source.get('imageUrl')||source.get('image')||'',
+            link:listing.link||'',price:listing.price||'',postedAt:listing.postedAt||0,matches:0,reasons:{},score:0,
+            requestId:randomUUID(),phone,state:phone?'selected':'phone',nextCheck:now,decision,
+            human:alreadyDecided,paused:alreadyDecided,reason:alreadyDecided?'Decizie anterioară. Verifică înainte de reluare.':phone?'':data.phoneExtractionMessage});
+          tx.set(root,{nextRun:now},{merge:true});
+        } else if(prospect.exists) {
+          // A manual correction supersedes the pending draft, never an opt-out or a previous delivery.
+          const hold=!enrollment||alreadyDecided||!!prospect.get('jobId')||!!prospect.get('excluded')||!!prospect.get('closed');
+          tx.update(item,{decision,decisionAt:timestamp,decisionQuote:'',decisionMessage:'',manualDecisionBy:context.uid,
+            taken,documentVersion:(prospect.get('documentVersion')||0)+1,nextCheck:now,
+            ...(enrollment?{removedFromQueue:false,addedToProspects:true}:{}),
+            ...(hold?{human:true,paused:true,draft:'',replyState:'manual',followAt:0,reason:taken?'Preluat pentru publicare.':'Stare actualizată manual. Automatizarea este oprită.'}:{})});
+        }
+        tx.create(root.collection('stageEvents').doc(),{listingId:item.id,stage:body.stage,uid:context.uid,at:timestamp});
+      }
+    }
     tx.set(favoriteRef, data, options);
   });
   const userData = userSnapshot.data() as { name?: string; email?: string } | undefined;
@@ -89,6 +150,10 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
   const olxUrl = getOlxUrl(listing);
   const publi24Url = getPubli24Url(listing);
 
+  if(manual&&body.stage!=='prospecting'){
+    await writeFavorite({},{merge:true});
+    return {stage:body.stage};
+  }
   if (body.action === 'remove') {
     await writeFavorite(
       {
@@ -141,7 +206,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
     : null;
   const existingPhone = normalizeRomanianPhone(existing.ownerPhone) ||
     (!olxUrl && !publi24Url ? normalizeRomanianPhone(listing.ownerPhone) : '');
-  const hasPhone = Boolean(existingPhone);
+  const hasPhone = /^0[237]\d{8}$/.test(existingPhone);
   const phoneExtractionStatus = hasPhone
     ? 'available'
     : olxUrl
@@ -169,9 +234,9 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
       removedAt: null,
       removedBy: null,
       removedByName: null,
-      reservedByAgentId: existing.reservedByAgentId ?? context.uid,
-      reservedByAgentName: existing.reservedByAgentName ?? agentName,
-      reservedAt: existing.reservedAt ?? timestamp,
+      reservedByAgentId: manual&&!prospectOwner(existing,Date.now())?context.uid:existing.reservedByAgentId ?? context.uid,
+      reservedByAgentName: manual&&!prospectOwner(existing,Date.now())?agentName:existing.reservedByAgentName ?? agentName,
+      reservedAt: manual&&!prospectOwner(existing,Date.now())?timestamp:existing.reservedAt ?? timestamp,
       calledByAgentId: existing.calledByAgentId ?? null,
       calledByAgentName: existing.calledByAgentName ?? null,
       calledAt: existing.calledAt ?? null,

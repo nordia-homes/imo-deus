@@ -48,7 +48,15 @@ export type OwnerListing = {
   enrichmentStatus?: string;
 };
 
+export type ProspectStage = 'prospecting' | 'collaborates' | 'does_not_collaborate' | 'taken';
+export function listingStage(favorite?:OwnerListingFavorite|null):ProspectStage|undefined {
+  if(favorite?.takenByAgentId)return 'taken';
+  if(favorite?.collaborationStatus)return favorite.collaborationStatus;
+  if(favorite?.whatsappProspecting && favorite.isFavoriteActive!==false)return 'prospecting';
+}
 export type OwnerListingFavorite = {
+  whatsappProspecting?:boolean;
+  whatsappAgentId?:string;
   id: string;
   ownerListingId: string;
   isSavedFavorite?: boolean;

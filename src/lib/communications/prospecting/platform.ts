@@ -1,5 +1,6 @@
 import {CommunicationError} from '../server';
 import {stableId} from '../crypto';
+import {draftSchema,variableKeys,type Design} from './template-design';
 import type {WhatsAppTemplate} from '../templates';
 
 export const platformKey=(token:string)=>/^wc_(live|test)_/.test(token);
@@ -51,11 +52,31 @@ export async function channels(token:string){
   if(!list.length)throw new CommunicationError('Cheia este validă, dar nu are acces la un număr WhatsApp conectat. Verifică Settings → Channels.',409);
   return list.map(r=>({botId:r.id as string,phoneId:r.id as string,display:String(r.phone||'').replace(/[^+0-9]/g,'').slice(0,20),currency:''}));
 }
-export function normalizePlatformTemplate(t:any,channel:string):WhatsAppTemplate & {providerId:string;updatedAt:string;editable:boolean}{
-  const simple=Boolean(t.channel_ids?.includes(channel)&&t.channel==='whatsapp'&&t.format==='standard'&&t.body&&!t.header&&!t.footer&&!t.buttons?.length&&!t.needs?.length&&!/[{}]/.test(t.body));
+export function normalizePlatformTemplate(t:any,channel:string):WhatsAppTemplate & {providerId:string;updatedAt:string;editable:boolean;design?:Design;issue?:string;quality?:string}{
+  const scoped=t.channel_ids?.includes(channel)&&t.channel==='whatsapp';
+  const h=t.header,body=String(t.body||''),needs:any[]=t.needs||[];
+  const header=!h?null:h.type==='text'?{type:h.type,text:h.text}:{type:h.type,example:h.example?.id,filename:h.example?.filename||'',origin:t.id};
+  const examples=Object.fromEntries(needs.filter(n=>/^template\.values\.[a-zA-Z]\w*$/.test(n.field||'')).map(n=>[n.field.split('.').pop(),n.example||'']));
+  const design=draftSchema.safeParse({name:t.name,language:t.language,category:t.category,header,body,examples,
+    footer:t.footer||'',buttons:t.buttons||[],ttl:t.delivery_ttl_seconds??null,...(t.code?{code:t.code}:{})});
+  const keys=variableKeys(body);
+  const fields=needs.filter(n=>n.kind==='text').sort((a,b)=>a.position-b.position).map(n=>n.field?.split('.').pop());
+  const ordered=fields.length?fields:keys;
+  const normalized=body.replace(/{{([a-zA-Z]\w*)}}/g,(tag,k)=>ordered.includes(k)?'{{'+(ordered.indexOf(k)+1)+'}}':tag);
+  const extras=needs.filter(n=>['link_ending','coupon_code'].includes(n.kind)).map(n=>String(n.field||'').replace(/^template\.values\./,''));
+  const valueKeys=[...ordered,...extras];
+  const standard=!!(design.success&&scoped&&t.format==='standard'&&!t.offer&&!t.products);
+  const canSend=standard&&t.sendable&&(!h||h.type==='text'||h.example?.id)&&
+    needs.every(n=>n.kind==='text'&&n.where==='body'||['link_ending','coupon_code'].includes(n.kind)||['image','document','video'].includes(n.kind)&&!n.required&&n.default==='template_sample')&&
+    ordered.every(k=>keys.includes(k))&&keys.every(k=>ordered.includes(k))&&extras.every(k=>/^(offer_code|link_\d+)$/.test(k))&&
+    valueKeys.length<=20&&new Set(valueKeys).size===valueKeys.length&&
+    (t.buttons||[]).every((b:any,i:number)=>b.dynamic?extras.includes('link_'+(i+1)):b.type!=='copy_code'||extras.includes('offer_code'));
+  const editable=!!(design.success&&scoped&&(standard||t.format==='authentication')&&['approved','rejected','draft'].includes(t.status)
+    &&!(t.buttons_setup?.length||needs.some(n=>n.filled_from||n.fallback))&&!/{{\d+}}/.test(body));
   return {name:t.name,language:t.language,category:String(t.category).toUpperCase(),status:String(t.status).toUpperCase(),
-    providerId:t.id,updatedAt:t.updated_at,editable:simple&&t.language==='ro'&&t.category==='marketing'&&['approved','rejected','draft'].includes(t.status),
-    components:[{type:'BODY',text:String(t.body||'')},...(!simple||!t.sendable?[{type:'UNSUPPORTED'}]:[])]};
+    providerId:t.id,updatedAt:t.updated_at,editable,...(canSend&&valueKeys.length?{valueKeys}:{}),...(design.success&&scoped?{design:design.data}:{}),
+    issue:t.rejection?.hint||t.rejection?.reason||'',quality:t.quality||'',
+    components:[{type:'BODY',text:normalized},...(canSend?[]:[{type:'UNSUPPORTED'}])]};
 }
 export async function platformMessages(token:string,channel:string,phone:string,since:string){
   let rows;
@@ -68,9 +89,10 @@ export async function platformMessages(token:string,channel:string,phone:string,
   }));
 }
 export async function sendPlatform(token:string,channel:string,phone:string,input:any,jobId?:string){
-  if(input.template?.parameters?.length)throw new CommunicationError('Pentru acest canal se folosesc șabloane text fără variabile.');
+  const params=input.template?.parameters||[];
+  const values=input.valueKeys?.length?Object.fromEntries(input.valueKeys.map((key:string,i:number)=>[key,params[i]])):params;
   const result=await platform(token,'/messages','POST',{to:'+'+phone.replace(/^\+/,''),from:channel,
-    ...(input.template?{template:{name:input.template.name,language:input.template.language}}:{text:input.text})},
+    ...(input.template?{template:{name:input.template.name,language:input.template.language,...(params.length?{values}:{})}}:{text:input.text})},
     jobId?stableId(channel,jobId):undefined);
   if(!/^msg_[A-Za-z0-9]+$/.test(result.id)||result.channel?.id!==channel||result.status==='failed')throw new Error('Expediere neconfirmată.');
   return result.id as string;
