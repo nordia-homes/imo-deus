@@ -835,6 +835,7 @@ function Gallery({r}:{r:Row}){
 function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const dialog=ref.current!;dialog.showModal();return ()=>dialog.close();},[]);
+  const [original,editLink]=useState('');
   const action=(name:string)=>run(name,{id:r.id});
   return <dialog ref={ref} aria-label="Fișa proprietății" className="wp-sheet" onCancel={close} onClick={e=>{if(e.target===e.currentTarget)close();}}>
     <div><header><span className="wa-eyebrow"><House size={16}/> FIȘA PROPRIETĂȚII</span><button aria-label="Închide fișa" className={iconButton} onClick={close}><X size={20}/></button></header>
@@ -848,7 +849,12 @@ function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>voi
         {!r.manual&&<details><summary className="cursor-pointer">Scor {r.score}/100</summary>{Object.entries(r.reasons||{}).map(([k,v])=><div key={k}>{k} +{v}</div>)}</details>}
       </div>
     </div>
-    {r.phoneStatus==='missing_link'&&!r.phone&&<p className="wa-alert">Conectează Imoradar24 din bara paginii de prospectare. ImoDeus va verifica dacă anunțul are un link direct către portalul indicat.</p>}
+    {!r.phone&&!r.originalLink&&!contactDate(r)&&r.uid===data.uid&&['missing_link','source_review'].includes(r.phoneStatus||'')&&<div className="pd-local">
+      <strong>Link direct · {r.portalLabel}</strong>
+      <p>Conectează Imoradar24 din bara paginii sau deschide anunțul, autentifică-te și apasă „Vezi anunțul pe {r.portalLabel}”. Verifică proprietatea și lipește aici adresa finală din browser.</p>
+      <input type="url" aria-label="Link direct al anunțului" className={style} value={original} placeholder="https://…" onChange={e=>editLink(e.target.value)}/>
+      <button className={primary} disabled={!original.trim()} onClick={()=>{if(window.confirm('Confirmi că este aceeași proprietate și același proprietar?'))void run('originalLink',{mode:'manual',id:r.id,link:original});}}>Salvează și preia telefonul</button>
+    </div>}
     {r.reason&&<p className="text-sm text-amber-700 dark:text-amber-400">{r.reason}</p>}
     {r.acceptedAt&&<ol className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 text-xs sm:px-5">
       {([['Invitație',r.acceptedAt],['Colaborare',r.decision==='collaborates'],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done],i)=>
@@ -958,7 +964,7 @@ export default function ProspectingWhatsApp() {
       const updated=await refresh();
       notify(action==='approve'?'Răspuns adăugat în coadă.':action==='check'?'Reverificare programată.':'Modificările au fost salvate.');
       return {...result,version:updated.version};
-    } catch(e){if(['discover','connect','provisionHook'].includes(action))throw e;warn(message(e));} finally{lock(false);}
+    } catch(e){if(action==='originalLink')window.alert(message(e));if(['discover','connect','provisionHook'].includes(action))throw e;warn(message(e));} finally{lock(false);}
   };
   if(!data)return <div className="p-6" role="status">{error || 'Se încarcă prospectarea WhatsApp…'}</div>;
   const s=data.settings;
@@ -1018,7 +1024,7 @@ export default function ProspectingWhatsApp() {
     </div>
     <div className="wp-status">
       <span><i data-ok={!!connected}/>{connected?'WhatChimp conectat':data.manager?'Conectare în așteptare':s.agencyName||'Contul agenției'}</span>
-      <ImoradarConnect refresh={refresh}/>
+      <ImoradarConnect refresh={refresh} rows={data.items} uid={data.uid}/>
       {!data.deliveryAllowed&&<span className="wp-locked"><LockKeyhole size={13}/>Expedieri blocate</span>}
       <button aria-expanded={limits} onClick={()=>limitsOpen(!limits)}><Clock3 size={15}/>{data.used} / {s.hourly} proprietari pe oră · {s.paused?'În pauză':'Activ'} <SlidersHorizontal size={14}/></button>
         {(!s.paused||data.deliveryAllowed)&&<>

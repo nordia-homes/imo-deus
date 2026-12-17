@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const api = {
+  imoradarLocal: (input) => ipcRenderer.invoke('imoradar:local', input),
   isDesktop: () => ipcRenderer.invoke('desktop:is-desktop'),
   openOAuthWindow: (input) => ipcRenderer.invoke('oauth:open', input),
   showDesktopNotification: (input) => ipcRenderer.invoke('notifications:show', input),

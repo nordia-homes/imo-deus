@@ -136,7 +136,7 @@ export async function createBrowserbaseSession(input: {
   const body: Record<string, unknown> = {
     projectId: configuration.projectId,
     region: configuration.region,
-    timeout: isInteractive ? 1800 : 300,
+    timeout: input.purpose==='imoradar-login'?850:isInteractive ? 1800 : 300,
     keepAlive: isInteractive,
     browserSettings: {
       context: {

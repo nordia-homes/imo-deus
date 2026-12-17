@@ -39,7 +39,9 @@ export async function imoradarAccount(db:Firestore,a:Agent,operation:string){
     if(operation==='disconnect'){
       if(profile.session)await releaseBrowserbaseSession(profile.session);
       if(profile.context)await deleteBrowserbaseContext(profile.context);
-      await ref.delete();return {status:'disconnected'};
+      if(profile.desktopKey)await ref.set({desktopKey:profile.desktopKey,agencyId,uid,status:'disconnected'});
+      else await ref.delete();
+      return {status:'disconnected'};
     }
     if(operation==='start'){
       if(profile.session)await releaseBrowserbaseSession(profile.session).catch(()=>{});
@@ -190,4 +192,49 @@ export async function resolveNextImoradar(db:Firestore){
         message:'Verificarea a fost întreruptă. Verifică sesiunea și reîncearcă.'});
     }
   });
+}
+
+// The desktop keeps its browser profile locally. The CRM receives only the public offer URL.
+export async function desktopKey(db:Firestore,a:Agent){
+  await member(db,a);
+  const ref=profileRef(db,a);
+  return db.runTransaction(async tx=>{
+    const current=(await tx.get(ref)).get('desktopKey');
+    if(current)return {key:current};
+    const key=randomUUID().replaceAll('-','')+randomUUID().replaceAll('-','');
+    tx.set(ref,{uid:a.uid,agencyId:a.agencyId,desktopKey:key},{merge:true});
+    return {key};
+  });
+}
+export async function attachOriginal(db:Firestore,a:Agent,id:string,raw:string,mode:'desktop'|'manual'){
+  const item=db.collection('whatsappProspecting').doc(a.agencyId).collection('items').doc(id);
+  const favorite=db.collection('agencies').doc(a.agencyId).collection('ownerListingFavorites').doc(id);
+  const record=await db.runTransaction(async tx=>{
+    const [row,f,l,user]=await Promise.all([tx.get(item),tx.get(favorite),tx.get(db.collection('ownerListings').doc(id)),tx.get(db.collection('users').doc(a.uid))]);
+    if(!eligible(row.data(),a.uid)||!contactAllowed(f.data(),a.uid)||!activeMember(user.data(),a.agencyId)||
+      !l.exists||l.get('link')!==row.get('link')||!imoradarOffer(l.get('link'))||l.get('publicationStatus')!=='ready'||
+      l.get('ownerType')!=='owner'||!l.get('isCanonical')||l.get('source')!=='imoradar24'||row.get('originalLink'))
+      throw new CommunicationError('Oferta nu mai este disponibilă pentru preluare sau aparține altui agent.',409);
+    const provider=originalPortal(l.data()!).toLowerCase();
+    const url=checkedDestination(raw,provider);
+    if(!url)throw new CommunicationError('Adresa trebuie să fie linkul direct al anunțului de pe '+originalPortal(l.data()!)+'. Verifică sursa și proprietatea.',400);
+    const note='Link confirmat. Se preia numărul de telefon.';
+    tx.update(item,{originalLink:url,originalLinkBy:a.uid,originalLinkMode:mode,needsOriginalLink:false,reason:note,originCheckedAt:Date.now()});
+    tx.update(favorite,{phoneExtractionStatus:'queued',phoneExtractionMessage:note});
+    return {url,provider,name:f.get('phoneExtractionRequestedByName')||'Agent',title:l.get('title')||''};
+  });
+  const enqueue=record.provider==='olx'?upsertProspectingOlxPhoneQueueEntry:upsertPubli24ProspectingPhoneQueueEntry;
+  try{
+    await enqueue({adminDb:db,agencyId:a.agencyId,requestedByUid:a.uid,requestedByName:record.name,
+      listingId:id,link:record.url,title:record.title,forceRetry:true});
+  }catch{
+    await db.runTransaction(async tx=>{
+      const r=await tx.get(item),f=await tx.get(favorite);
+      if(r.get('originalLink')!==record.url||f.get('ownerPhone')||!eligible(r.data(),a.uid))return;
+      tx.update(item,{originalLink:'',needsOriginalLink:true,originCheckedAt:0,reason:'Reîncearcă preluarea linkului.'});
+      tx.update(favorite,{phoneExtractionStatus:'missing_link',phoneExtractionMessage:'Reîncearcă preluarea linkului.'});
+    });
+    throw new CommunicationError('Linkul nu a putut fi pus în coadă. Încearcă din nou.',503);
+  }
+  return {queued:true};
 }

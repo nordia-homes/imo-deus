@@ -17,7 +17,7 @@ import {bodyParameterCount,renderTemplateBody} from '../templates';
 import {runAgency} from '../prospecting/worker';
 import {processItem,candidates} from '../prospecting/selection';
 import {settingsSchema} from '../prospecting/settings';
-import {imoradarAccount,resolveNextImoradar} from '@/lib/owner-listings/imoradar-connection';
+import {attachOriginal,desktopKey,imoradarAccount,resolveNextImoradar} from '@/lib/owner-listings/imoradar-connection';
 import {createHash} from 'node:crypto';
 const browser=vi.hoisted(()=>({request:vi.fn(),close:vi.fn(async()=>{}),release:vi.fn(async()=>{})}));
 vi.mock('@/lib/owner-listings/browserbase',()=>({
@@ -175,6 +175,21 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('owner cards and Agent 2',
     expect(fetch).not.toHaveBeenCalled();
     await imoradarAccount(db,actor,'disconnect');expect((await conn.get()).exists).toBe(false);
   },30000);
+  it('isolates local profiles and accepts a matching original URL only once',async()=>{
+    const {change,item,id}=await setup();
+    await db.collection('ownerListings').doc(id).update({source:'imoradar24',originSourceLabel:'OLX',link:'https://www.imoradar24.ro/oferta/garsoniera-213',ownerPhone:''});
+    await change('prospecting');
+    const other={...actor,uid:randomUUID()};
+    await db.collection('users').doc(other.uid).set({role:'agent',agencyId:actor.agencyId});
+    expect((await desktopKey(db,actor)).key).not.toEqual((await desktopKey(db,other)).key);
+    const url='https://www.olx.ro/d/oferta/id-123.html';
+    await expect(attachOriginal(db,other,id,url,'desktop')).rejects.toThrow();
+    await expect(attachOriginal(db,actor,id,'https://www.publi24.ro/anunturi/id.html','manual')).rejects.toThrow();
+    await attachOriginal(db,actor,id,url+'?tracking=test','desktop');
+    await expect(attachOriginal(db,actor,id,url,'manual')).rejects.toThrow();
+    expect((await item.get()).get('originalLink')).toBe(url);
+    expect(queued).toHaveBeenCalledTimes(1);expect(fetch).not.toHaveBeenCalled();
+  });
   it('creates exactly one item, protects assignment, retains decisions and blocks sends',async()=>{
     const {root,change,item,favorite}=await setup();
     await change('prospecting');const req=(await item.get()).get('requestId');

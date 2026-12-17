@@ -318,3 +318,5 @@
 .pd-dialog:not([open]){display:none!important}
 .wp-status .pd-dialog .wa-primary:hover{color:white}
 .wp-status .pd-dialog button{margin-left:0}
+
+.pd-local{display:grid;gap:12px;padding:17px;border-radius:16px;border:1px solid #cfe7d4;background:#f0faf2;color:#23483a;font-size:14px;line-height:1.55}.pd-local .pd-actions{justify-content:flex-start}.pd-local button{justify-self:start}.wp-studio .pd-dialog .wa-btn{margin:0}

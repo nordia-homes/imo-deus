@@ -116,8 +116,13 @@ async function handle(request: Request) {
   const body = await request.json();
   const action = z.string().parse(body.action);
   if(action==='imoradar'){
-    const {imoradarAccount}=await import('@/lib/owner-listings/imoradar-connection');
-    return imoradarAccount(db,ctx,z.enum(['start','status','confirm','retry','disconnect']).parse(body.operation));
+    const {imoradarAccount,desktopKey}=await import('@/lib/owner-listings/imoradar-connection');
+    if(body.operation==='desktop')return desktopKey(db,ctx);
+    try{return await imoradarAccount(db,ctx,z.enum(['start','status','confirm','retry','disconnect']).parse(body.operation));}catch(e){
+      if(e instanceof CommunicationError||e instanceof z.ZodError)throw e;
+      const code=Number((e as {status?:number}).status);
+      throw new CommunicationError(code===402?'Minutele Browserbase sunt epuizate. Folosește conectarea locală din Desktop 0.1.14 sau introdu linkul în fișă.':'Conectarea cloud nu a reușit. Redeschide sesiunea sau folosește profilul local.',code===402?402:503);
+    }
   }
   if(action==='discover')return {bots:await discoverBots(body.token)};
   if(action==='account')return saveAccount(db,ctx,body);
@@ -220,6 +225,10 @@ async function handle(request: Request) {
   if (!snapshot.exists || !admin && snapshot.get('uid')!==uid) throw new CommunicationError('Prospect indisponibil.',403);
   if (snapshot.get('conversationId')) await getConversation(db,ctx,snapshot.get('conversationId'));
   if(snapshot.get('directCallAt')&&!snapshot.get('acceptedAt')&&['suspend','resume','approve','check'].includes(action))throw new CommunicationError('Apelul direct nu permite automatizare WhatsApp.',409);
+  if(action==='originalLink'){
+    const {attachOriginal}=await import('@/lib/owner-listings/imoradar-connection');
+    return attachOriginal(db,ctx,item.id,z.string().trim().max(2500).parse(body.link),z.enum(['manual','desktop']).parse(body.mode));
+  }
   if(action==='viewPlan')return viewPlan(item,agencyId,z.string().regex(/^[a-f0-9]{64}$/).parse(body.planId));
   if(snapshot.get('test') && ['financeOptions','finance'].includes(action))throw new CommunicationError('Testele nu intră în evidența financiară.');
   if(action==='financeOptions') return financeOptions(db,ctx,snapshot.data()!);
