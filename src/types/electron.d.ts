@@ -26,7 +26,7 @@ type FacebookLocalRunnerStatus = {
 declare global {
   interface Window {
     imodeusDesktop?: {
-      localPhone?:(input:{key:string;operation:'open'|'confirm'|'disconnect'|'read';provider:string;url?:string})=>Promise<{status:string;phone?:string}>;
+      localPhone?:(input:{key:string;operation:'open'|'confirm'|'disconnect'|'read'|'dismiss';provider:string;url?:string})=>Promise<{status:string;phone?:string}>;
       imoradarLocal?:(input:{key:string;operation:string;offer?:string;provider?:string})=>Promise<{connected?:boolean;connecting?:boolean;url?:string;reason?:string}>;
       isDesktop: () => Promise<boolean>;
       openOAuthWindow: (input: { authorizationUrl: string; organic?: boolean }) => Promise<{ completed: boolean; canceled?: boolean; alreadyOpen?: boolean; error?: string | null }>;

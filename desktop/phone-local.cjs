@@ -24,12 +24,13 @@ function sameListing(before,after,provider) {
 }
 // Runs in an isolated JS world. Only visible listing contact controls are eligible.
 function inspect(provider,allowClick){
-  const shown=e=>!!e&&!!e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden'&&getComputedStyle(e).opacity!=='0'
+  const shown=e=>!!e&&Array.from(e.getClientRects()).some(r=>r.width>0&&r.height>0)&&
+    (e.checkVisibility?e.checkVisibility({opacityProperty:true,visibilityProperty:true}):getComputedStyle(e).visibility==='visible'&&getComputedStyle(e).opacity!=='0')
     &&!e.closest('footer,nav,header,[aria-hidden="true"],[class*="recommend" i],[data-testid*="recommend" i],.similar-ads');
   const visible=s=>Array.from(document.querySelectorAll(s)).filter(shown);
   const clean=t=>String(t||'').normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase();
   const text=clean(document.body?.innerText);
-  if(/verifica daca esti om|verifica ca esti om|verify you are human|security verification|just a moment|acces restrictionat|confirmati ca nu sunteti un robot|too many requests/.test(text)||visible('iframe[src*="captcha" i],#challenge-running').length)return {status:'challenge'};
+  if(/verifica daca esti om|verificare de securitate|nu sunt robot|confirm[a-z]* ca esti om|activitate neobisnuita|unusual traffic|verifica ca esti om|verify you are human|security verification|just a moment|acces restrictionat|confirmati ca nu sunteti un robot|too many requests/.test(text)||visible('iframe[src*="captcha" i],#challenge-running').length)return {status:'challenge'};
   if(/acest anunt nu mai este disponibil|acest anunt a expirat|anuntul a fost dezactivat|anuntul a fost sters/.test(text))return {status:'unavailable'};
   if(visible('input[type="password"]').length||/pentru a vedea numarul.{0,60}(autentifi|conect)|autentifica-te pentru a (vedea|afisa)/.test(text))return {status:'login'};
   const selector={
@@ -38,10 +39,22 @@ function inspect(provider,allowClick){
     anuntul:'.anunt_tel a,.anunt_tel [data-setcount="telefon"]'
   }[provider];
   const numbers=new Set();
+  // Parse only complete numbers within a contact control. A label, a copy
+  // button or a line break can share the same OLX phones-container.
+  function collect(value){
+    const text=clean(value).replace(/[\u200b\u200e\u200f\u2060\ufeff]/g,'').replace(/[‐‑‒–—−]/g,'-');
+    const sep='[\\s.()\\-]*';
+    const match=new RegExp('(?:0|(?:\\+40|0040)'+sep+'(?:\\(0\\)'+sep+')?)'+sep+'[237](?:'+sep+'\\d){8}','g');
+    for(const part of text.split(/\n+(?=\s*(?:0[237]|0040|\+40))/))for(const m of part.matchAll(match)){
+      const left=part.slice(0,m.index),right=part.slice(m.index+m[0].length);
+      if(/[\d+x*#][\s.()\-]*$|[a-z]$/.test(left)||/^[\s.()\-]*[\dx*#]|^[a-z]/.test(right))continue;
+      numbers.add('0'+m[0].replace(/\D/g,'').slice(-9));
+    }
+  }
   for(const node of visible(selector)){
-    const value=node.getAttribute('href')?.startsWith('tel:')?node.getAttribute('href').slice(4):node.innerText;
-    const compact=clean(value).replace(/[\s.()-]/g,'').replace(/^(?:\+40|0040)/,'0');
-    if(/^0[237]\d{8}$/.test(compact))numbers.add(compact);
+    const href=node.getAttribute('href');
+    if(/^tel:/i.test(href||''))collect(href.slice(4));
+    if(provider==='olx'||!href||/^tel:/i.test(href))collect(node.innerText);
   }
   if(numbers.size>1)return {status:'ambiguous'};
   if(numbers.size===1)return {status:'available',phone:[...numbers][0]};
@@ -49,14 +62,21 @@ function inspect(provider,allowClick){
   if(allowClick){
     const candidates=visible('button,[role="button"],a[href="#"],.anunt_tel [data-setcount="telefon"],.show-phone, [data-testid="show-phone"]');
     const btn=candidates.find(e=>{
-      if(e.disabled||e.closest('a[href]:not([href="#"]),form,[class*="whatsapp" i]'))return false;
+      if(e.disabled||e.getAttribute('aria-disabled')==='true'||e.closest('a[href]:not([href="#"]),form,[class*="whatsapp" i]'))return false;
       const label=clean(e.innerText||e.getAttribute('aria-label'));
       if(/suna|whatsapp|mesaj|trimite|apeleaza|call now/.test(label))return false;
-      return provider==='olx'&&e.matches('[data-testid="show-phone"]')||
-        provider==='anuntul'&&e.matches('.anunt_tel [data-setcount="telefon"]')||
+      if(provider==='olx')return (e.matches('[data-testid="show-phone"]')||e.closest('[data-testid="phones-container"]'))&&
+        /^(?:arata|afiseaza|vezi|show)(?:\s+(?:numar(?:ul)?(?: de telefon)?|telefon(?:ul)?|phone(?: number)?))?$/.test(label);
+      return provider==='anuntul'&&e.matches('.anunt_tel [data-setcount="telefon"]')||
         /^(?:arata|afiseaza|vezi|dezvaluie|show)\s+(?:numar(?:ul)?(?: de telefon)?|telefon(?:ul)?|phone(?: number)?)\s*$/i.test(label);
     });
-    if(btn){btn.click();return {status:'clicked'};}
+    if(btn){
+      btn.scrollIntoView({block:'center',inline:'nearest'});
+      const r=btn.getBoundingClientRect();
+      const top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      if(!top||!btn.contains(top))return {status:'attention'};
+      btn.click();return {status:'clicked'};
+    }
   }
   return {status:'missing'};
 }
@@ -91,19 +111,37 @@ function registerPhones(main){
       w.webContents.on('will-navigate',guard);w.webContents.on('will-redirect',guard);
       return w;
     };
-    const close=()=>{if(state.win&&!state.win.isDestroyed())state.win.destroy();state.win=null;};
+    const inspectWindow=async(w,target,allowClick)=>{
+      const wc=w.webContents,actual=wc.getURL();
+      const login=/\/(?:login|auth|myaccount|cont|account)(?:[/?#]|$)/i.test(actual)||/^https:\/\/(?:auth|accounts)\.olx\.com\//.test(actual);
+      if(!sameListing(target,actual,provider))return {status:login?'login':'mismatch'};
+      const code='('+inspect.toString()+')('+JSON.stringify(provider)+','+allowClick+')';
+      const result=await wc.executeJavaScriptInIsolatedWorld(997,[{code}]);
+      return !w.isDestroyed()&&sameListing(target,wc.getURL(),provider)?result:{status:'mismatch'};
+    };
+    const close=()=>{if(state.win&&!state.win.isDestroyed())state.win.destroy();state.win=null;state.opened='';};
     if(operation==='disconnect'){
       close();state.generation=(state.generation||0)+1;
       if(state.reader&&!state.reader.isDestroyed())state.reader.destroy();
       await profile.clearStorageData();await profile.clearCache();return {status:'disconnected'};
     }
+    if(operation==='dismiss'){close();return {status:'closed'};}
     if(operation==='open'){
       const target=url?link(url,provider):portals[provider];if(!target)throw Error('Ofertă invalidă');
-      if(state.win&&!state.win.isDestroyed()){state.win.show();state.win.focus();return {status:'opened'};}
-      const w=state.win=popup(true);
+      if(state.win&&!state.win.isDestroyed()){
+        if(state.opened!==target)return {status:'busy'};
+        state.win.show();state.win.focus();return {status:'opened'};
+      }
+      const w=state.win=popup(true);state.opened=target;
       w.loadURL(target).catch(()=>{});return {status:'opened'};
     }
     if(operation==='confirm'){
+      if(url){
+        const target=link(url,provider),w=state.win;
+        if(!w||w.isDestroyed())return {status:'closed'};
+        if(!target||!sameListing(target,state.opened,provider))return {status:'mismatch'};
+        try{return await inspectWindow(w,target,false);}catch{return {status:'temporary'};}
+      }
       if(state.win&&!state.win.isDestroyed()&&provider==='olx'){
         const address=new URL(state.win.webContents.getURL());
         if(!['www.olx.ro','olx.ro'].includes(address.hostname)||/\/(?:login|auth|account\/login)/.test(address.pathname))return {status:'login'};
@@ -114,18 +152,15 @@ function registerPhones(main){
     if(operation!=='read'||!target)throw Error('Link indisponibil.');
     if(state.busy||state.win&&!state.win.isDestroyed())return {status:'busy'};
     state.busy=true;
-    const w=state.reader=popup(false),wc=w.webContents;
+    const w=state.reader=popup(false);
     let timer;
     try{
       const read=async()=>{
         await w.loadURL(target);let clicked=false;
-        for(let i=0;i<13;i++){
-          await delay(i===0?1700:650);
-          const actual=wc.getURL();
-          if(!sameListing(target,actual,provider))return {status:/\/(?:login|auth|myaccount|cont|account)(?:[/?#]|$)/i.test(actual)?'login':'mismatch'};
-          const code='('+inspect.toString()+')('+JSON.stringify(provider)+','+(!clicked&&i>=1)+')';
-          const result=await wc.executeJavaScriptInIsolatedWorld(997,[{code}]);
-          if(!sameListing(target,wc.getURL(),provider))return {status:'mismatch'};
+        for(let i=0;i<19;i++){
+          await delay(i===0?1450:700);
+          if(w.isDestroyed())return {status:'temporary'};
+          const result=await inspectWindow(w,target,!clicked&&i>=2);
           if(result.status==='clicked')clicked=true;
           else if(result.status!=='missing')return result;
         }
