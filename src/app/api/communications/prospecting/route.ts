@@ -1,3 +1,4 @@
+import {prospectOrigins,missingLinkMessage} from '@/lib/owner-listings/prospect-origin';
 import {normalizeRomanianPhone} from '@/lib/owner-listings/phone';
 import { NextResponse } from 'next/server';
 import {formatAppHostingError} from '@/lib/firebase-app-hosting';
@@ -67,7 +68,9 @@ async function handle(request: Request) {
     const chats = !admin ? page.filter(d=>d.get('conversationId')).map(d=>collectionFor(ctx,'conversations').doc(d.get('conversationId'))) : [];
     const hidden = new Set(chats.length ? (await db.getAll(...chats)).filter(c=>!c.exists || c.get('assigneeId') && c.get('assigneeId')!==uid).map(c=>c.id) : []);
     // The portal resolves the number independently of the dispatch worker, including while locked.
-    const pending=page.filter(d=>!hidden.has(d.get('conversationId'))&&!d.get('test')&&!d.get('jobId')&&d.get('addedToProspects')&&!d.get('removedFromQueue'));
+    const visible=page.filter(d=>!hidden.has(d.get('conversationId'))&&!d.get('removedFromQueue'));
+    const origins=await prospectOrigins(db,visible);
+    const pending=visible.filter(d=>!d.get('test')&&!d.get('jobId')&&d.get('addedToProspects')&&!d.get('removedFromQueue'));
     const contacts=new Map((pending.length?await db.getAll(...pending.map(d=>collectionFor(ctx,'ownerListingFavorites').doc(d.id)),
       {fieldMask:['ownerPhone','phoneExtractionStatus','phoneExtractionMessage','isFavoriteActive','whatsappAgentId']}):[]).map(d=>[d.id,d]));
     return {admin,manager,account,uid,limit,used,own,available,next,lagSeconds:config.get('lagSeconds')||0,backlog:config.get('backlog')||0,
@@ -82,13 +85,16 @@ async function handle(request: Request) {
       version:config.get('version') || '',lastRun:config.get('lastRun'),nextRun:config.get('nextRun'),error:config.get('error'),
       agents:users.docs.filter(d=>['admin','agent'].includes(d.get('role'))).map(d=>({id:d.id,name:d.get('displayName') || d.get('name') || d.id})),
       connections:connections.filter(c=>(admin || c.provider==='whatchimp')&&c.channel==='whatsapp' && c.status==='connected'),
-      items:page.filter(d=>!hidden.has(d.get('conversationId'))&&!d.get('removedFromQueue')).map(d=>{
+      items:visible.map(d=>{
         const {finance,financeVersion,...row}=d.data();
         const f=contacts.get(d.id);
         const live=f?.exists&&f.get('isFavoriteActive')&&(!f.get('whatsappAgentId')||f.get('whatsappAgentId')===row.uid);
         const phone=live?normalizeRomanianPhone(f.get('ownerPhone')):'';
-        return {...row,...(live?{phone,phoneStatus:f.get('phoneExtractionStatus')||'',phoneInfo:f.get('phoneExtractionMessage')||'',
-          ...(phone&&row.state==='phone'?{state:'selected',reason:''}:{})}:{}),id:d.id,...(admin?{finance,financeVersion}:{})};
+        const origin=origins.get(d.id)!;
+        const missing=origin.needsOriginalLink&&!phone&&['not_required','missing_link'].includes(f?.get('phoneExtractionStatus'));
+        return {...row,...origin,...(live?{phone,phoneStatus:missing?'missing_link':f.get('phoneExtractionStatus')||'',
+          phoneInfo:missing?missingLinkMessage(origin.portalLabel):f.get('phoneExtractionMessage')||'',
+          ...(phone&&row.state==='phone'?{state:'selected',reason:''}:missing&&row.state==='phone'?{reason:''}:{})}:{}),id:d.id,...(admin?{finance,financeVersion}:{})};
       }),
       cursor:rows.size>50 ? rows.docs[49].id : null};
   }

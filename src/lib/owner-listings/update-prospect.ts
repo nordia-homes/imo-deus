@@ -1,3 +1,4 @@
+import {listingOrigin,phoneListingUrl,missingLinkMessage} from './prospect-origin';
 import {randomUUID} from 'node:crypto';
 import {isDemoAgencyId} from '@/lib/demo/guards';
 import {activeMember} from '@/lib/communications/prospecting/routing';
@@ -16,44 +17,6 @@ import {
 import { getAgentOlxConnection } from '@/lib/owner-listings/olx-agent-connection';
 import type { OwnerListingSummary } from '@/lib/owner-listings/types';
 import { normalizeRomanianPhone } from '@/lib/owner-listings/phone';
-
-function getOlxUrl(listing: OwnerListingSummary) {
-  const candidates = [
-    listing.source === 'olx' ? listing.link : '',
-    listing.originSourceUrl || '',
-    listing.sourceUrl || '',
-  ];
-  for (const candidate of candidates) {
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol === 'https:' && /(^|\.)olx\.ro$/i.test(parsed.hostname)) {
-        return parsed.toString();
-      }
-    } catch {
-      // Continue with the next source URL.
-    }
-  }
-  return '';
-}
-
-function getPubli24Url(listing: OwnerListingSummary) {
-  const candidates = [
-    listing.source === 'publi24' ? listing.link : '',
-    listing.originSourceUrl || '',
-    listing.sourceUrl || '',
-  ];
-  for (const candidate of candidates) {
-    try {
-      const parsed = new URL(candidate);
-      if (parsed.protocol === 'https:' && /(^|\.)publi24\.ro$/i.test(parsed.hostname)) {
-        return parsed.toString();
-      }
-    } catch {
-      // Continue with the next source URL.
-    }
-  }
-  return '';
-}
 
 export async function updateProspect(context: Actor & { adminDb: Firestore }, body: {
   listingId: string; action: 'add' | 'remove' | 'retry' | 'whatsapp'; automatic?: boolean;
@@ -126,7 +89,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
           const phone=typeof data.ownerPhone==='string'?data.ownerPhone:'';
           tx.create(item,{id:item.id,uid:assigned,assignment:'Selecție manuală',manual:true,addedAt:now,addedToProspects:true,
             propertyType:listing.propertyType||'',transactionType:listing.transactionType||'unknown',title:listing.title||'',
-            source:listing.source||'',location:listing.location||'',image:source.get('imageUrl')||source.get('image')||'',
+            source:listing.source||'',...origin,location:listing.location||'',image:source.get('imageUrl')||source.get('image')||'',
             link:listing.link||'',price:listing.price||'',postedAt:listing.postedAt||0,matches:0,reasons:{},score:0,
             requestId:randomUUID(),phone,state:phone?'selected':'phone',nextCheck:now,decision,
             human:alreadyDecided,paused:alreadyDecided,reason:alreadyDecided?'Decizie anterioară. Verifică înainte de reluare.':phone?'':data.phoneExtractionMessage});
@@ -147,8 +110,9 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
   const userData = userSnapshot.data() as { name?: string; email?: string } | undefined;
   const agentName = userData?.name || userData?.email || 'Agent';
   const timestamp = new Date().toISOString();
-  const olxUrl = getOlxUrl(listing);
-  const publi24Url = getPubli24Url(listing);
+  const origin=listingOrigin(listing);
+  const olxUrl = phoneListingUrl(listing,'olx');
+  const publi24Url = phoneListingUrl(listing,'publi24');
 
   if(manual&&body.stage!=='prospecting'){
     await writeFavorite({},{merge:true});
@@ -215,7 +179,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
         : 'awaiting_connection'
       : publi24Url
         ? 'queued'
-        : 'not_required';
+        : origin.needsOriginalLink ? 'missing_link' : 'not_required';
   const phoneExtractionMessage = hasPhone
     ? 'Numarul proprietarului este disponibil.'
     : olxUrl
@@ -224,7 +188,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
         : 'Conecteaza contul OLX pentru preluarea automata a numarului.'
       : publi24Url
         ? 'Anuntul a fost adaugat in coada de preluare Publi24.'
-        : 'Pentru aceasta sursa se folosesc datele publice disponibile.';
+        : origin.needsOriginalLink ? missingLinkMessage(origin.portalLabel) : 'Pentru aceasta sursa se folosesc datele publice disponibile.';
 
   await writeFavorite(
     {

@@ -1,8 +1,9 @@
+import {prospectOrigins} from '@/lib/owner-listings/prospect-origin';
 import type { Firestore, DocumentData } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { costing, returnsReport, verifiedRows } from './finance';
 import { workspace } from './dispatch';
-import { localTime, portal } from './settings';
+import { localTime } from './settings';
 import { bucharestLocalToIso } from '@/lib/bucharest-time';
 import { CommunicationError } from '../server';
 
@@ -33,15 +34,21 @@ export function pipeline(rows:DocumentData[]) {
 
 export async function report(db:Firestore,agencyId:string,input:unknown) {
   const filter=z.object({from:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),to:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    costs:costing,source:z.union([portal,z.literal('')]),agent:z.string().max(128),search:z.string().max(200)}).parse(input);
+    costs:costing,source:z.string().trim().max(80),agent:z.string().max(128),search:z.string().max(200)}).parse(input);
   const from=bucharestLocalToIso(filter.from,'00:00'),to=bucharestLocalToIso(filter.to,'23:59');
   if (!from || !to || from>to || Date.parse(to)-Date.parse(from)>93*86400000)
     throw new CommunicationError('Alege un interval de cel mult 92 de zile.');
   const selected=await workspace(db,agencyId).collection('items').where('addedAt','>=',Date.parse(from))
     .where('addedAt','<',Date.parse(to)+60000).orderBy('addedAt','desc').limit(7501).get();
   if (selected.size>7500) throw new CommunicationError('Restrânge perioada raportului.');
-  const rows=selected.docs.map(d=>d.data()).filter(r=>!r.test && (!filter.agent || r.uid===filter.agent) &&
-    (!filter.source || r.source===filter.source) && [r.title,r.location,r.phone].join(' ').toLowerCase().includes(filter.search.trim().toLowerCase()));
+  const scoped=selected.docs.filter(d=>!d.get('test') && (!filter.agent || d.get('uid')===filter.agent));
+  const origins=filter.source||filter.search.trim()?await prospectOrigins(db,scoped):null;
+  const rows=scoped.filter(d=>{
+    const label=origins?.get(d.id)?.portalLabel||'';
+    const r=d.data();
+    return (!filter.source || label.toLowerCase()===filter.source.toLowerCase()) &&
+      [r.title,r.location,r.phone,label].join(' ').toLowerCase().includes(filter.search.trim().toLowerCase());
+  }).map(d=>d.data());
   const stats=pipeline(rows);
   const financial=returnsReport(await verifiedRows(db,agencyId,rows),stats.costs,stats.aiCostUSD,filter.costs);
   return {...stats,financial,filter,generated:localTime(Date.now()).date};

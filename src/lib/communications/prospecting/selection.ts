@@ -1,3 +1,4 @@
+import {listingOrigin} from '@/lib/owner-listings/prospect-origin';
 import { favoriteRef, listingRef, testListing, matchesTest } from './isolation';
 import { activeDraft } from './drafts';
 import { assignAgent,activeMember } from './routing';
@@ -89,7 +90,7 @@ export async function collectOne(db: Firestore, actor: Actor, s: Settings, revis
     const rotation:string[]=(config.get('rotation') || []).filter((id:string)=>id!==candidate.uid).slice(-40);
     tx.update(root,{rotation:[...rotation,candidate.uid],selectedAt:[...times,now],lastSelection:now,nextSelection:now+3600000/s.selections});
     tx.set(favorite.ref,{ownerListingId:item.id,whatsappProspecting:true,whatsappAgentId:candidate.uid,isFavoriteActive:true},{merge:true});
-    tx.create(item,{...candidate,addedAt:now,state:'selected',nextCheck:now,requestId:randomUUID()});
+    tx.create(item,{...candidate,...listingOrigin(source.data()!),addedAt:now,state:'selected',nextCheck:now,requestId:randomUUID()});
   });
 }
 

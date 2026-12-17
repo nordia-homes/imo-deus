@@ -1,3 +1,7 @@
+import {report} from '../prospecting/report';
+import {localTime} from '../prospecting/settings';
+import {listingOrigin,phoneListingUrl,originalPortal} from '@/lib/owner-listings/prospect-origin';
+import {FieldValue} from 'firebase-admin/firestore';
 import {afterEach,afterAll,describe,expect,it,vi} from 'vitest';
 import {Firestore} from 'firebase-admin/firestore';
 import {randomUUID} from 'node:crypto';
@@ -47,6 +51,16 @@ it('round trips media, footer, named values and interactive buttons',()=>{
   expect(designError({...d,body:'Pentru {{zona}}?'})).toBeTruthy();
   expect(()=>draftSchema.parse({...d,buttons:Array(11).fill(d.buttons[0])})).toThrow();
 });
+it('distinguishes the original portal from the feed and never queues a homepage or a different portal',()=>{
+  const listing={source:'imoradar24',sourceLabel:'Imoradar24',originSourceLabel:'OLX',originSourceUrl:'https://www.olx.ro/'};
+  expect(listingOrigin(listing)).toEqual({portalLabel:'OLX',needsOriginalLink:true});
+  expect(phoneListingUrl(listing,'olx')).toBe('');
+  expect(phoneListingUrl({...listing,originSourceUrl:'https://olx.ro.invalid/d/oferta/id'},'olx')).toBe('');
+  expect(phoneListingUrl({...listing,originSourceUrl:'https://publi24.ro/anunturi/id.html'},'publi24')).toBe('');
+  expect(originalPortal({source:'imoradar24',originSourceUrl:'https://www.storia.ro/ro/oferta/123'})).toBe('Storia');
+  expect(originalPortal({source:'imoradar24'})).toBe('Imoradar24');
+  expect(originalPortal({source:'publi24'})).toBe('Publi24');
+});
 it('checks attachment types and rejects disguised files',()=>{
   expect(checkTemplateFile(Buffer.from('%PDF-1.6 %%EOF'),'application/pdf')).toBe('document');
   expect(checkTemplateFile(Buffer.from('89504e470d0a1a0a','hex'),'image/png')).toBe('image');
@@ -71,6 +85,34 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('owner cards and Agent 2',
     const change=(stage:'prospecting'|'taken'|'collaborates'|'does_not_collaborate',a=actor)=>updateProspect(a,{listingId:id,action:'whatsapp',stage});
     return {root,settings,agency,item,favorite,id,change};
   }
+  it('keeps the portal on new rows, restores it on old rows and explains missing numbers while paused',async()=>{
+    const {change,item,id}=await setup();
+    await db.collection('ownerListings').doc(id).update({source:'imoradar24',sourceLabel:'Imoradar24',originSourceLabel:'Publi24',link:'https://www.imoradar24.ro/oferta/exemplu',ownerPhone:''});
+    await change('prospecting');
+    expect((await item.get()).data()).toMatchObject({source:'imoradar24',portalLabel:'Publi24',needsOriginalLink:true});
+    await item.update({portalLabel:FieldValue.delete(),needsOriginalLink:FieldValue.delete()});
+    const favorite=db.collection('agencies').doc(actor.agencyId).collection('ownerListingFavorites').doc(id);
+    await favorite.update({phoneExtractionStatus:'not_required'});
+    const read=async()=> (await (await GET(new Request('https://example.com/api/communications/prospecting'))).json()).items[0];
+    expect(await read()).toMatchObject({portalLabel:'Publi24',phoneStatus:'missing_link',phoneInfo:expect.stringContaining('Publi24')});
+    await item.update({jobId:'demo',acceptedAt:new Date().toISOString()});
+    expect(await read()).toMatchObject({portalLabel:'Publi24',source:'imoradar24'});
+    const date=localTime(Date.now()).date;
+    const summarize=(source:string)=>report(db,actor.agencyId,{source,from:date,to:date,agent:'',search:''});
+    expect((await summarize('publi24')).selected).toBe(1);
+    expect((await summarize('imoradar24')).selected).toBe(0);
+    expect(queued).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  },30000);
+  it('uses the specific OLX link behind an aggregator and preserves the original import channel',async()=>{
+    const {change,item,id}=await setup();
+    const url='https://www.olx.ro/d/oferta/test-ID123.html';
+    await db.collection('ownerListings').doc(id).update({source:'imoradar24',originSourceLabel:'OLX',originSourceUrl:url,link:'https://www.imoradar24.ro/oferta/exemplu',ownerPhone:''});
+    await change('prospecting');
+    expect(queued).toHaveBeenCalledWith(expect.objectContaining({link:url,listingId:id}));
+    expect((await item.get()).data()).toMatchObject({source:'imoradar24',portalLabel:'OLX',needsOriginalLink:false});
+    expect(fetch).not.toHaveBeenCalled();
+  },30000);
   it('creates exactly one item, protects assignment, retains decisions and blocks sends',async()=>{
     const {root,change,item,favorite}=await setup();
     await change('prospecting');const req=(await item.get()).get('requestId');

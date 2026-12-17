@@ -29,7 +29,7 @@ type Row = {
   planIds?:string[]; missing?:string; blocked?:string; mediaError?:string; coveredLevels?:string[]; promisedFor?:number; followAt?:number; followCount?:number;
   facts?:Record<string,{at:string;text:string}>;pendingDocument?:boolean;
   assignment?:string; finance?:Finance;financeVersion?:string;
-  id:string; uid:string; title:string; location:string; price:string; source:string; link:string; image:string;
+  id:string; uid:string; title:string; location:string; price:string; source:string; portalLabel?:string; link:string; image:string;
   addedAt:number; score:number; matches:number; reasons:Record<string,number>; state:string; reason?:string;
   phone?:string; consent?:boolean; consentSource?:string; acceptedAt?:string; summary?:string; intent?:string;
   lastReply?:string; excluded?:boolean; paused?:boolean; human?:boolean; closed?:boolean; decision?:string;decisionQuote?:string;contractSentAt?:string;contractPending?:boolean;contractStatus?:string;rlv?:string;
@@ -752,7 +752,7 @@ function PropertyPhoto({r}:{r:Row}){
   const [failed,setFailed]=useState(false);
   return <div className="wp-photo">
     {!failed&&r.image?.startsWith('https://')?<img src={r.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>:<Building2 size={40} strokeWidth={1.4}/>}
-    <span>{r.source||'Anunț'}</span>
+    <span>{r.portalLabel||r.source||'Anunț'}</span>
   </div>;
 }
 function PropertyCard({r,show,agent}:{r:Row;show:()=>void;agent:string}){
@@ -786,15 +786,16 @@ function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>voi
     <div className="flex flex-wrap gap-4">
       {/^https:\/\//.test(r.image)&&<img loading="lazy" referrerPolicy="no-referrer" alt="" src={r.image} className="h-24 w-32 rounded-xl object-cover"/>}
       <div className="min-w-0 flex-1 space-y-1">
-        <p className={muted}>{r.source} · {r.location} · {r.price}</p>
+        <p className={muted}>{r.portalLabel||r.source} · {r.location} · {r.price}</p>
         <h3 className="break-words font-semibold">{/^https?:\/\//.test(r.link)?<a href={r.link} target="_blank" rel="noreferrer">{r.title} <ExternalLink size={14} className="inline"/></a>:r.title}</h3>
-        <p className="text-sm">{r.phone || 'Telefon în așteptare'} · {data.agents.find(a=>a.id===r.uid)?.name || 'Agent indisponibil'} · {format(r.acceptedAt || r.addedAt)} · {r.assignment}</p>
+        <p className="text-sm">{r.phone || r.phoneInfo || 'Telefon în așteptare'} · {data.agents.find(a=>a.id===r.uid)?.name || 'Agent indisponibil'} · {format(r.acceptedAt || r.addedAt)} · {r.assignment}</p>
         <p className={muted}>{r.consent?<><CheckCircle2 size={15} className="inline text-emerald-600"/> Acord de contactare · {r.consentSource}</>:'Fără acord confirmat'} · {r.matches} cereri compatibile</p>
       </div>
       <div className="space-y-2 text-sm"><span className="inline-block rounded-full bg-muted px-3 py-1 font-medium">{rowStatus(r)}</span>
         {!r.manual&&<details><summary className="cursor-pointer">Scor {r.score}/100</summary>{Object.entries(r.reasons||{}).map(([k,v])=><div key={k}>{k} +{v}</div>)}</details>}
       </div>
     </div>
+    {r.phoneStatus==='missing_link'&&!r.phone&&<p className="wa-alert">Deschide anunțul din titlu și autentifică-te în Imoradar24 pentru a vedea oferta originală. Verifică dacă este aceeași proprietate înainte de a folosi numărul.</p>}
     {r.reason&&<p className="text-sm text-amber-700 dark:text-amber-400">{r.reason}</p>}
     {r.acceptedAt&&<ol className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 text-xs sm:px-5">
       {([['Invitație',r.acceptedAt],['Colaborare',r.decision==='collaborates'],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done],i)=>
@@ -908,8 +909,8 @@ export default function ProspectingWhatsApp() {
   };
   if(!data)return <div className="p-6" role="status">{error || 'Se încarcă prospectarea WhatsApp…'}</div>;
   const s=data.settings;
-  const rows=data.items.filter(r=>(!decision||(r.decision||'pending')===decision)&&(!source||r.source===source)&&(!agent||r.uid===agent)&&(!state||r.state===state)&&
-    (!date||localTime(r.addedAt).date>=date)&&[r.title,r.location,r.phone].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const rows=data.items.filter(r=>(!decision||(r.decision||'pending')===decision)&&(!source||(r.portalLabel||r.source)===source)&&(!agent||r.uid===agent)&&(!state||r.state===state)&&
+    (!date||localTime(r.addedAt).date>=date)&&[r.title,r.location,r.phone,r.portalLabel||r.source].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const matchesSection=(r:Row,key:string)=>key==='accepted'?r.decision==='collaborates':stage(r)===key;
   const visible=rows.filter(r=>Boolean(r.acceptedAt)===sent&&(!section||matchesSection(r,section))).sort((a,b)=>sort==='score'?b.score-a.score:sort==='matches'?b.matches-a.matches:sort==='old'?a.addedAt-b.addedAt:sent?Date.parse(b.acceptedAt!)-Date.parse(a.acceptedAt!):b.addedAt-a.addedAt);
   const contacted=data.items.filter(r=>r.acceptedAt),added=data.items.length-contacted.length;
@@ -927,7 +928,7 @@ export default function ProspectingWhatsApp() {
     <Search size={16}/><input aria-label="Caută în pagină" className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none" placeholder="Proprietate, zonă sau telefon" value={search} onChange={e=>{find(e.target.value);pick('');}}/>
     </label><button aria-label="Filtre" aria-expanded={filters} className={iconButton+(filterCount||filters?' bg-teal-500/10 text-teal-700':'')} onClick={()=>expand(!filters)}><SlidersHorizontal size={17}/>{filterCount||''}</button></div>;
   const fields=<div className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-3">
-          <select className={style} aria-label="Portal" value={source} onChange={e=>{filter(e.target.value);pick('');}}><option value="">Toate portalurile</option>{portal.options.map(p=><option key={p}>{p}</option>)}</select>
+          <select className={style} aria-label="Portal" value={source} onChange={e=>{filter(e.target.value);pick('');}}><option value="">Toate portalurile</option>{Array.from(new Set(['OLX','Publi24','Imoradar24',...data.items.map(r=>r.portalLabel||r.source),source].filter(Boolean))).map(p=><option key={p}>{p}</option>)}</select>
           <select className={style} aria-label="Agent" value={agent} onChange={e=>{assign(e.target.value);pick('');}}><option value="">Toți agenții</option>{data.agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
           <select className={style} aria-label="Decizie colaborare" value={decision} onChange={e=>{decide(e.target.value);pick('');}}><option value="">Toate deciziile</option>{Object.entries(decisions).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select>
           <select className={style} aria-label="Stare" value={state} onChange={e=>{status(e.target.value);pick('');}}><option value="">Toate stările</option>{Object.entries(states).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select>
