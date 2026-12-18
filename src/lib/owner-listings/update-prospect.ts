@@ -180,12 +180,13 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
   const connection = olxUrl
     ? await getAgentOlxConnection(context.adminDb, context.agencyId, context.uid)
     : null;
-  const local=olxUrl||publi24Url?!!(await context.adminDb.collection('ownerListingImoradarConnections').doc(
+  const local=olxUrl?!!(await context.adminDb.collection('ownerListingImoradarConnections').doc(
     createHash('sha256').update(context.agencyId+':'+context.uid).digest('hex')).get()).get('localPhones'):false;
   const existingPhone = normalizeRomanianPhone(existing.ownerPhone) ||
     (!olxUrl && !publi24Url ? normalizeRomanianPhone(listing.ownerPhone) : '');
   const hasPhone = /^0[237]\d{8}$/.test(existingPhone);
-  const phoneExtractionStatus = hasPhone
+  const cleared=existing.phoneManualOverride&&!hasPhone;
+  const phoneExtractionStatus = cleared?'manual_empty':hasPhone
     ? 'available'
     : local?'queued':olxUrl
       ? connection?.status === 'connected'
@@ -194,7 +195,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
       : publi24Url
         ? 'queued'
         : origin.needsOriginalLink ? 'missing_link' : 'not_required';
-  const phoneExtractionMessage = hasPhone
+  const phoneExtractionMessage = cleared?'Completează telefonul în fișă.':hasPhone
     ? 'Numarul proprietarului este disponibil.'
     : local?'Deschide Proprietăți adăugate în Desktop pentru preluarea locală.':olxUrl
       ? connection?.status === 'connected'
@@ -231,7 +232,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
       notes: existing.notes ?? '',
       phoneExtractionStatus,
       phoneExtractionMessage,
-      ownerPhone: hasPhone ? existingPhone : FieldValue.delete(),
+      ownerPhone: hasPhone ? (existing.phoneManualOverride ? existing.ownerPhone : existingPhone) : FieldValue.delete(),
       phoneExtractionRequestedAt: timestamp,
       phoneExtractionRequestedBy: context.uid,
       phoneExtractionRequestedByName: agentName,
@@ -248,7 +249,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
     { merge: true }
   );
 
-  if (olxUrl && !hasPhone && !local) {
+  if (olxUrl && !hasPhone && !local && !cleared) {
     await upsertProspectingOlxPhoneQueueEntry({
       adminDb: context.adminDb,
       agencyId: context.agencyId,
@@ -260,7 +261,7 @@ export async function updateProspect(context: Actor & { adminDb: Firestore }, bo
       forceRetry: body.action === 'retry',
     });
   }
-  if (publi24Url && !hasPhone && !local) {
+  if (publi24Url && !hasPhone && !cleared) {
     await upsertPubli24ProspectingPhoneQueueEntry({
       adminDb: context.adminDb,
       agencyId: context.agencyId,

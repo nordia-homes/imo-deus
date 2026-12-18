@@ -26,7 +26,7 @@ export function LocalPhones({uid,rows=none,refresh}:{uid:string;rows?:Candidate[
     return ()=>{generation.current++;};
   },[uid,api]);
   const pending=rows.filter(r=>r.uid===uid&&r.addedToProspects&&!r.test&&!r.phone&&!r.paused&&!r.jobId&&!r.closed&&!r.human&&!r.excluded&&!r.acceptedAt&&!r.directCallAt&&
-    (!r.decision||r.decision==='pending')&&Object.hasOwn(names,portal(r))&&r.phoneStatus&&!['missing_link','source_review','cancelled','available'].includes(r.phoneStatus));
+    (!r.decision||r.decision==='pending')&&portal(r)!=='publi24'&&Object.hasOwn(names,portal(r))&&r.phoneStatus&&!['missing_link','source_review','cancelled','available','manual_empty'].includes(r.phoneStatus));
   useEffect(()=>{
     const bridge=window.imodeusDesktop?.localPhone;
     if(!bridge||!key||!refresh||working.current||open||document.hidden)return;
@@ -116,8 +116,8 @@ export function LocalPhones({uid,rows=none,refresh}:{uid:string;rows?:Candidate[
     <dialog className="pd-dialog" ref={dialog} aria-label="Telefoane locale">
       <header><strong><Phone size={17}/> Telefoane · Pe acest calculator</strong><button aria-label="Închide" onClick={()=>dialog.current?.close()}><X size={18}/></button></header>
       <div className="pd-body">
-        <div className="pd-actions">{Object.entries(names).map(([id,name])=><button key={id} disabled={busy||!!open&&open!==id} className={'wa-btn '+(selected===id?'wa-primary':'')} onClick={()=>{select(id);say('');}}>{name}</button>)}</div>
-        <p>Autentifică-te direct pe portal. Profilul rămâne pe acest calculator. Lasă pagina „Proprietăți adăugate” deschisă pentru verificarea automată a ofertelor afișate.</p>
+        <div className="pd-actions">{Object.entries(names).filter(([id])=>id!=='publi24').map(([id,name])=><button key={id} disabled={busy||!!open&&open!==id} className={'wa-btn '+(selected===id?'wa-primary':'')} onClick={()=>{select(id);say('');}}>{name}</button>)}</div>
+        <p>Autentifică-te direct pe portal. Profilul rămâne pe acest calculator. Lasă pagina „Proprietăți adăugate” deschisă pentru verificarea automată a ofertelor afișate. Publi24 este verificat direct pe server.</p>
         <div className="pd-actions">
           <button className="wa-btn wa-primary" disabled={!key||busy} onClick={()=>act(open?'confirm':'open')}>{open?(offer?'Preia numărul':'Am terminat'):'Deschide '+names[selected as keyof typeof names]}</button>
           {open&&<button className="wa-btn" disabled={busy} onClick={()=>act('dismiss')}>Închide fereastra</button>}

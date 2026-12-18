@@ -176,7 +176,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('owner cards and Agent 2',
     expect(fetch).not.toHaveBeenCalled();
     await imoradarAccount(db,actor,'disconnect');expect((await conn.get()).exists).toBe(false);
   },30000);
-  it.each([['OLX','https://www.olx.ro/d/oferta/test-ID12a.html'],['Publi24','https://www.publi24.ro/anunturi/imobiliare/anunt/test/1234.html'],['Anuntul.ro','https://www.anuntul.ro/anunt-apartament-test-1234']])('saves scoped local phone for %s without messaging or cloud',async(label,url)=>{
+  it.each([['OLX','https://www.olx.ro/d/oferta/test-ID12a.html'],['Publi24','https://www.publi24.ro/anunturi/imobiliare/anunt/test/1234.html'],['Anuntul.ro','https://www.anuntul.ro/anunt-apartament-test-1234']])('uses the correct phone queue for %s without sending messages',async(label,url)=>{
     const {change,item,favorite,root,id}=await setup();
     await desktopKey(db,actor,true);
     await db.collection('ownerListings').doc(id).update({source:'imoradar24',originSourceLabel:label,link:'https://www.imoradar24.ro/oferta/garsoniera-213',ownerPhone:''});
@@ -185,6 +185,15 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('owner cards and Agent 2',
     expect((await favorite.get()).get('phoneExtractionStatus')).toBe('source_review');
     await attachOriginal(db,actor,id,url,'local');
     expect(queued).not.toHaveBeenCalled();
+    if(label==='Publi24'){
+      const jobs=await db.collection('ownerListingEnrichmentQueue').where('listingId','==',id).get();
+      expect(jobs.size).toBe(1);
+      expect(jobs.docs[0].data()).toMatchObject({link:url,status:'pending',taskType:'phone',source:'publi24',requestedByUid:actor.uid});
+      await expect(localPhone(db,actor,id,{operation:'claim'})).rejects.toThrow();
+      expect((await root.get()).get('settings.paused')).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
     const [a,b]=await Promise.all([1,2].map(()=>localPhone(db,actor,id,{operation:'claim'})));
     const task=[a,b].find(v=>'ticket' in v);
     expect([a,b].filter(v=>'ticket' in v)).toHaveLength(1);

@@ -25,17 +25,20 @@ export function postedMillis(value:unknown){
   const n=Number(value);
   return Number.isFinite(n)&&n>0?(n<1e11?n*1000:n):0;
 }
+export function declinesAgencies(row:DocumentData){
+  const text=[row.title,row.description].join(' ').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[\s,./-]+/g,' ');
+  return /\b(?:(?:fara|exclus|exclud|nu (?:accept|doresc|colaborez|lucrez|discut|vreau))(?: (?:colaborare|sa colaborez|cu|prin|nicio))* (?:agenti(?:i(?:le)?)?|intermediari)\b|(?:rog )?agentiile sa nu|nu ma contactati (?:daca sunteti )?agenti)/.test(text);
+}
 export function eligibleListing(row: DocumentData | undefined, settings: Settings, now: number) {
   if (!row?.isCanonical || row.publicationStatus !== 'ready' || row.ownerType !== 'owner') return false;
   const price = row.searchPrice ?? row.priceValue;
-  const text = (String(row.title) + ' ' + String(row.description || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const zones = settings.zones.toLowerCase().split(',').map(z => z.trim()).filter(Boolean);
   return settings.sources.includes(row.source) && postedMillis(row.postedAt) >= now - settings.maxAgeHours * 3600000
     && (settings.transaction === 'all' || settings.transaction === row.transactionType)
     && (settings.property === 'all' || settings.property === row.propertyType)
     && (!settings.minPrice || price >= settings.minPrice) && (!settings.maxPrice || (price > 0 && price <= settings.maxPrice))
     && (!zones.length || zones.some(z => String(row.location).toLowerCase().includes(z)))
-    && !/\b(?:fara|exclus|nu (?:accept|doresc|colaborez cu)) (?:cu )?(?:agentii|intermediari)|rog agentiile sa nu/.test(text);
+    && !declinesAgencies(row);
 }
 
 export async function previousContact(db: Firestore, tx: Transaction, agencyId: string, phone: string) {

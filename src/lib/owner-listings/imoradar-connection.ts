@@ -122,7 +122,7 @@ export function eligible(row:DocumentData|undefined,uid:string,direct=false){
     !row.acceptedAt&&!row.phone&&(!row.decision||row.decision==='pending');
 }
 export function contactAllowed(f:DocumentData|undefined,uid:string){
-  return !!f?.isFavoriteActive&&f.phoneExtractionRequestedBy===uid&&!f.ownerPhone&&!f.collaborationStatus&&
+  return !!f?.isFavoriteActive&&f.phoneExtractionRequestedBy===uid&&!f.ownerPhone&&!f.phoneManualOverride&&!f.collaborationStatus&&
     !f.takenByAgentId&&!f.aiDoNotCall&&(!f.whatsappAgentId||f.whatsappAgentId===uid);
 }
 export async function resolveNextImoradar(db:Firestore){
@@ -224,7 +224,7 @@ export async function attachOriginal(db:Firestore,a:Agent,id:string,raw:string,m
     tx.update(favorite,{phoneExtractionStatus:'queued',phoneExtractionMessage:note});
     return {url,provider,name:f.get('phoneExtractionRequestedByName')||'Agent',title:l.get('title')||''};
   });
-  if(mode==='local'||record.provider==='anuntul')return {queued:true};
+  if((mode==='local'&&record.provider==='olx')||record.provider==='anuntul')return {queued:true};
   const enqueue=record.provider==='olx'?upsertProspectingOlxPhoneQueueEntry:upsertPubli24ProspectingPhoneQueueEntry;
   try{
     await enqueue({adminDb:db,agencyId:a.agencyId,requestedByUid:a.uid,requestedByName:record.name,

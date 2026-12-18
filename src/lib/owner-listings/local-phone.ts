@@ -36,6 +36,7 @@ export async function localPhone(db:Firestore,a:{uid:string;agencyId:string},id:
     if(!r||!listing||!activeMember(user.data(),a.agencyId)||!eligible(r,a.uid,true)||!contactAllowed(f.data(),a.uid)||
       listing.publicationStatus!=='ready'||listing.ownerType!=='owner'||!listing.isCanonical||r.link!==listing.link||r.source!==listing.source||r.conversationId)throw reject();
     const provider=originalPortal(listing).toLowerCase().replace(/\.ro$/,'');
+    if(provider==='publi24'&&cmd.operation!=='review')throw reject();
     if(provider!=='olx'&&provider!=='publi24'&&provider!=='anuntul')throw reject();
     const url=checkedDestination(r.originalLink||phoneListingUrl(listing,provider),provider);
     const now=Date.now(),stamp=new Date(now).toISOString();

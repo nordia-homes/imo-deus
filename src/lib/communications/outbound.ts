@@ -182,6 +182,12 @@ export async function queueMessage(db: Firestore, actor: Actor, id: string, body
       if (previousShare.historical && shareRef) tx.create(shareRef, { contactId: input.matchingSelection!.contactId, propertyId: input.matchingSelection!.propertyId, messageId: previousShare.messageId, conversationId: previousShare.conversationId, createdAt: nowIso(), recoveredFromHistory: true });
       return { messageId: previousShare.messageId, status: priorJob.data()?.status || 'unknown', duplicate: true };
     }
+    if(workflow&&!workflow.follow&&!workflow.notice&&!workflow.replyId){
+      const selected=await tx.get(db.collection('whatsappProspecting').doc(actor.agencyId).collection('items').doc(workflow.listingId));
+      if(selected.get('phoneManual')&&(selected.get('requestId')!==input.requestId||selected.get('conversationId')!==id||
+          selected.get('state')!=='ready'||selected.get('uid')!==actor.uid||selected.get('jobId')))
+        throw new CommunicationError('Telefonul sau starea proprietății s-a modificat.',409);
+    }
     if(workflow?.follow || workflow?.notice){
       const currentItem=await tx.get(db.collection('whatsappProspecting').doc(actor.agencyId).collection('items').doc(workflow.listingId));
       if(currentItem.get('followRequest')!==input.requestId || currentItem.get('conversationId')!==id ||

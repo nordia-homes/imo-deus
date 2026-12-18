@@ -115,6 +115,10 @@ async function handle(request: Request) {
   }
   const body = await request.json();
   const action = z.string().parse(body.action);
+  if(action==='phoneKey'){
+    const {phoneKey}=await import('@/lib/owner-listings/phone-api');
+    return phoneKey(db,ctx,z.enum(['generate','revoke','status']).parse(body.operation));
+  }
   if(action==='imoradar'){
     const {imoradarAccount,desktopKey}=await import('@/lib/owner-listings/imoradar-connection');
     if(body.operation==='desktop')return desktopKey(db,ctx,body.phones===true);
@@ -225,6 +229,16 @@ async function handle(request: Request) {
   if (!snapshot.exists || !admin && snapshot.get('uid')!==uid) throw new CommunicationError('Prospect indisponibil.',403);
   if (snapshot.get('conversationId')) await getConversation(db,ctx,snapshot.get('conversationId'));
   if(snapshot.get('directCallAt')&&!snapshot.get('acceptedAt')&&['suspend','resume','approve','check'].includes(action))throw new CommunicationError('Apelul direct nu permite automatizare WhatsApp.',409);
+  if(action==='manualPhone'){
+    const {savePhone}=await import('@/lib/owner-listings/manual-phone');
+    return savePhone(db,ctx,item.id,body);
+  }
+  if(action==='phoneHistory'){
+    if(snapshot.get('uid')!==uid&&!admin)throw new CommunicationError('Acces refuzat.',403);
+    const {masked}=await import('@/lib/owner-listings/manual-phone');
+    const changes=await item.collection('phoneHistory').orderBy('at','desc').limit(30).get();
+    return {changes:changes.docs.map(d=>({...d.data(),before:masked(d.get('before')),after:masked(d.get('after'))}))};
+  }
   if(action==='localPhone'){
     const {localPhone}=await import('@/lib/owner-listings/local-phone');
     return localPhone(db,ctx,item.id,body);

@@ -409,18 +409,13 @@ async function updateProspectingPhoneState(
 ) {
   const favoriteRef = getProspectingFavoriteRef(adminDb, entry);
   if (!favoriteRef) return;
-  const snapshot = await favoriteRef.get();
-  if (!snapshot.exists || snapshot.data()?.isFavoriteActive === false) return;
-  const requestedBy = String(snapshot.data()?.phoneExtractionRequestedBy || '');
-  if (entry.requestedByUid && requestedBy && requestedBy !== entry.requestedByUid) return;
-  await favoriteRef.set(
-    {
-      ...patch,
-      updatedAt: nowIso(),
-      firestoreUpdatedAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true }
-  );
+  await adminDb.runTransaction(async tx=>{
+    const f=await tx.get(favoriteRef);
+    if(!f.exists||f.get('isFavoriteActive')===false||f.get('phoneManualOverride')||f.get('ownerPhone')||
+      (entry.requestedByUid&&f.get('phoneExtractionRequestedBy')&&f.get('phoneExtractionRequestedBy')!==entry.requestedByUid))return;
+    tx.set(favoriteRef,{...patch,updatedAt:nowIso(),firestoreUpdatedAt:FieldValue.serverTimestamp(),
+      ...(patch.ownerPhone?{phoneResolvedBy:'publi24-direct',phoneResolvedAt:nowIso()}:{})},{merge:true});
+  });
 }
 
 async function hasActiveProspectingPhoneContext(
@@ -438,7 +433,7 @@ async function hasActiveProspectingPhoneContext(
   const favoriteRef = getProspectingFavoriteRef(adminDb, entry);
   if (!favoriteRef) return false;
   const snapshot = await favoriteRef.get();
-  if (!snapshot.exists || snapshot.data()?.isFavoriteActive === false) return false;
+  if (!snapshot.exists || snapshot.data()?.isFavoriteActive === false || snapshot.data()?.phoneManualOverride || snapshot.data()?.ownerPhone) return false;
   const requestedBy = String(snapshot.data()?.phoneExtractionRequestedBy || '');
   return !requestedBy || requestedBy === entry.requestedByUid;
 }
@@ -521,7 +516,7 @@ export async function drainNextOwnerListingEnrichmentQueueItem(): Promise<OwnerL
     const resolvedPhone = normalizeRomanianPhone(
       detail.contactPhone || detail.ownerPhone || ''
     );
-    if (job.entry.taskType === 'phone' && !resolvedPhone) {
+    if (job.entry.taskType === 'phone' && !/^0[237]\d{8}$/.test(resolvedPhone)) {
       if (detail.contactPhoneStatus === 'unavailable') {
         throw new PublicPhoneUnavailableError(
           'Acest anunt Publi24 nu publica un numar de telefon.'

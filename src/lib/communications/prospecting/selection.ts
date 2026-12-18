@@ -109,6 +109,8 @@ async function prepare(db: Firestore, actor: Actor, item: DocumentReference, s: 
     }
     const now = Date.now();
     const owner = prospectOwner(row || {},now);
+    if(selected.get('phoneManual')&&normalizeRomanianPhone(row?.ownerPhone)!==normalizeRomanianPhone(selected.get('phone')))
+      throw new Error('Telefonul a fost modificat. Verifică fișa.');
     if (listing && (listing.price || '')!==selected.get('price')) throw new Error('Preț modificat. Reverifică proprietatea.');
     if (!row?.isFavoriteActive || (owner && owner !== actor.uid) || !listing || (!pilot && !eligibleListing(listing,s,now)))
       throw new Error('Anunț retras, expirat sau atribuit altui agent.');

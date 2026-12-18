@@ -20,13 +20,14 @@ import { defaults, fields, portal, localTime, type Settings } from '@/lib/commun
 import type { Connection } from '@/lib/communications/model';
 
 import {initialDesign,buttonLabels,draftSchema,designError,sampleKeys,type ButtonKind,type Design,type Draft} from '@/lib/communications/prospecting/template-design';
+import {ManualPhone,PhoneAccess} from '@/components/owner-listings/ManualPhone';
 import {LocalPhones} from '@/components/owner-listings/LocalPhones';
 import {ImoradarConnect} from '@/components/owner-listings/ImoradarConnect';
 import {DoorOpen,Maximize2,CalendarDays,Bath,UserRoundCheck,ArrowUp,Copy,Type,Phone,Save,Upload,Image as ImageIcon,Video,Trash2,CheckCheck,Reply,Plus} from 'lucide-react';
 type Row = {
   directCallAt?:string;directCallAgent?:string;originalLink?:string;rooms?:string;area?:string;year?:string;floor?:string;
   bathrooms?:string;layout?:string;city?:string;propertyType?:string;transactionType?:string;
-  manual?:boolean;taken?:boolean;phoneStatus?:string;phoneInfo?:string;
+  phoneManual?:boolean;addedToProspects?:boolean;manual?:boolean;taken?:boolean;phoneStatus?:string;phoneInfo?:string;
   ownerAI?:{verdict:string;model:string;supervisor:string;reason:string};
   ownerAddress?:OwnerAddress;addressComplete?:boolean;termsAcceptedAt?:string;termsQuote?:string;planRequestedAt?:string;planRequestPending?:boolean;farewellPending?:boolean;
   test?:boolean;
@@ -618,6 +619,7 @@ function Configuration({data,run,area,selectArea,busy}:{data:Data;run:Run;area:s
       {links.map(([key,title,Icon])=><button type="button" key={key} aria-current={area===key?'page':undefined} onClick={()=>selectArea(key)}><Icon size={17}/>{title}</button>)}
     </nav>
     <div className="min-w-0 space-y-4">
+      {area==='account'&&<PhoneAccess/>}
       <div hidden={area!=='draft'}><DraftInstructions data={data} run={run}/></div>
     <div hidden={area!=='account'&&area!=='templates'}>{data.manager?<AccountPanel templatesOnly={area==='templates'} data={data} run={run} s={s} update={update} all={all} reload={()=>bump(n=>n+1)} version={version} saved={setVersion}/>:<p className={panel}>Conexiunea agenției este administrată de alt coleg. Poți configura draftul și limita personală.</p>}</div>
     <div hidden={area!=='test'}>{data.manager&&<Pilot data={data} run={run} s={s} templates={templates} update={update}/>}</div>
@@ -750,15 +752,15 @@ function Configuration({data,run,area,selectArea,busy}:{data:Data;run:Run;area:s
 
 
 
-const phoneLabels:Record<string,string>={source_review:'Verifică sursa',missing_link:'Lipsește linkul',awaiting_connection:'Conectare necesară',local_login:'Autentificare necesară',local_attention:'Confirmare pe portal',local_challenge:'Verificare manuală',local_busy:'Profil deschis',local_missing:'Telefon neafișat',local_ambiguous:'Verifică numerele',local_mismatch:'Verifică anunțul',local_unavailable:'Anunț indisponibil',local_temporary:'Portal indisponibil',local_processing:'Verificare locală',unavailable:'Telefon indisponibil',failed:'Verificare nereușită',retrying:'Reîncercare programată'};
-const rowStatus=(r:Row)=>!r.taken&&!r.phone&&!r.acceptedAt&&!r.directCallAt&&!r.excluded&&!r.closed&&!r.paused&&phoneLabels[r.phoneStatus||'']?phoneLabels[r.phoneStatus!]:r.taken?'Preluat':r.decision==='does_not_collaborate'?'Nu colaborează':r.decision==='collaborates'&&r.paused?'Colaborează':r.excluded?'Exclus':r.paused?'Suspendat':r.human?'De preluat':r.closed?'Închis':r.rlv?rlvLabels[r.rlv]:r.termsAcceptedAt?'Condiții acceptate':r.contractSentAt?'Așteaptă acordul':r.addressComplete?'Adresă primită':r.decision==='collaborates'?'Așteaptă adresa':states[r.state]||r.state;
+const phoneLabels:Record<string,string>={manual_empty:'Fără telefon',source_review:'Verifică sursa',missing_link:'Lipsește linkul',awaiting_connection:'Conectare necesară',local_login:'Autentificare necesară',local_attention:'Confirmare pe portal',local_challenge:'Verificare manuală',local_busy:'Profil deschis',local_missing:'Telefon neafișat',local_ambiguous:'Verifică numerele',local_mismatch:'Verifică anunțul',local_unavailable:'Anunț indisponibil',local_temporary:'Portal indisponibil',local_processing:'Verificare locală',unavailable:'Telefon indisponibil',failed:'Verificare nereușită',retrying:'Reîncercare programată'};
+const rowStatus=(r:Row)=>r.decision==='collaborates'&&r.directCallAt&&!r.taken?'Colaborează':r.phone&&r.phoneManual&&r.state==='selected'&&!r.paused&&!r.excluded&&!r.closed&&!r.directCallAt?'Telefon completat':!r.taken&&!r.phone&&!r.acceptedAt&&!r.directCallAt&&!r.excluded&&!r.closed&&!r.paused&&phoneLabels[r.phoneStatus||'']?phoneLabels[r.phoneStatus!]:r.taken?'Preluat':r.decision==='does_not_collaborate'?'Nu colaborează':r.decision==='collaborates'&&r.paused?'Colaborează':r.excluded?'Exclus':r.paused?'Suspendat':r.human?'De preluat':r.closed?'Închis':r.rlv?rlvLabels[r.rlv]:r.termsAcceptedAt?'Condiții acceptate':r.contractSentAt?'Așteaptă acordul':r.addressComplete?'Adresă primită':r.decision==='collaborates'?'Așteaptă adresa':states[r.state]||r.state;
 const inboxLink=(r:Row)=>'/inbox?conversationId='+encodeURIComponent(r.conversationId||'');
 const contactDate=(r:Row)=>r.directCallAt||r.acceptedAt;
 function Facts({r,extended=false}:{r:Row;extended?:boolean}){
-  const rooms=r.rooms?.match(/\d+/)?.[0]||(/garsonier/i.test(r.title)?'1':'');
+  const rooms=String(Number(String(r.rooms||'').match(/\d+/)?.[0])||(/garsonier/i.test(r.title)?1:0));
   const area=r.area?.replace(/\s*(mp|m2|m²)\s*$/i,'');
   const facts=[
-    [DoorOpen,rooms||'—',rooms==='1'?'Cameră':'Camere'],
+    [DoorOpen,rooms==='0'?'—':rooms,rooms==='1'?'Cameră':'Camere'],
     [Maximize2,area?area+' m²':'—','Suprafață'],
     [CalendarDays,r.year||'—','Construcție'],
     ...(r.floor?[[Building2,r.floor,'Etaj']]:[]),
@@ -781,15 +783,20 @@ function ContactInfo({r}:{r:Row}){
 }
 function PropertyCard({r,show,agent}:{r:Row;show:()=>void;agent:string}){
   const positive=r.taken||r.decision==='collaborates',caution=!positive&&(r.human||r.blocked||r.state==='failed'||r.state==='blocked'||r.decision==='does_not_collaborate');
-  return <article className="wp-card">
+  const who=r.directCallAgent||agent||'Neatribuit';
+  const missing=!r.test&&r.addedToProspects&&!r.phone&&!contactDate(r)&&!r.taken&&!r.closed&&!r.excluded&&!r.human&&(!r.decision||r.decision==='pending');
+  const initials=who.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+  return <article className="wp-card pc" data-tone={positive?'won':caution?'stop':missing?'wait':'live'}>
     <button className="wp-cover" type="button" onClick={show} aria-label={'Deschide fișa · '+r.title}><PropertyPhoto r={r}/></button>
     <div className="wp-body">
       <div className="wp-line"><span className={'wp-state '+(caution?'attention':positive?'positive':'')}>{r.phoneStatus==='missing_link'&&!contactDate(r)?'Lipsește linkul':rowStatus(r)}</span>
       {r.directCallAt?<span className="pd-call"><Phone size={13}/> Apel direct</span>:r.acceptedAt?<span className="wp-score"><MessageCircle size={15}/>WhatsApp</span>:r.manual?<span className="wp-score"><UserRoundCheck size={15}/>Manual</span>:<span className="wp-score"><Activity size={14}/>{r.score}/100</span>}</div>
       <button type="button" onClick={show} className="wp-title">{r.title||'Proprietate fără titlu'}</button>
       <p className="wp-location"><MapPin size={14}/>{[...new Set([r.location,r.city].filter(Boolean))].join(' · ')||'Zonă neprecizată'}</p>
-      <Facts r={r}/><ContactInfo r={r}/>
-      <p className="wp-small">{r.directCallAgent||agent} · {format(contactDate(r)||r.addedAt)}</p>
+      <Facts r={r}/>
+      <div className="pc-meta"><div className="pc-agent"><b aria-hidden="true">{initials}</b><div><strong>{who}</strong><time>{format(contactDate(r)||r.addedAt)}</time></div></div>
+        {r.phone?<button className="pc-number" type="button" onClick={show}><Phone size={14}/>{/^\+?[\d ]{9,16}$/.test(r.phone)?'0'+r.phone.replace(/\D/g,'').slice(-9,-8)+'•• ••• '+r.phone.slice(-3):'Vezi telefonul'}</button>:
+        missing?<button className="pc-add" type="button" onClick={show}><Phone size={14}/>Completează <Plus size={14}/></button>:<span className="wp-score">Fără telefon</span>}</div>
       {r.acceptedAt&&<div className="wp-progress" aria-label="Etapele prospectării">
         {([['Acord',positive],['Adresă',r.addressComplete],['Contract',r.contractSentAt],['Condiții',r.termsAcceptedAt],['RLV',r.rlv==='complete']] as const).map(([label,done])=>
           <span key={label} data-done={!!done}>{done&&<Tick size={12}/>} {label}</span>)}</div>}
@@ -834,7 +841,7 @@ function Gallery({r}:{r:Row}){
       {!!detail.details.length&&<><h4>Caracteristici</h4><dl>{detail.details.map(({label,value},i)=><div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></>}</>}
   </div>;
 }
-function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>void}){
+function PropertySheet({r,run,data,close,refresh}:{r:Row;run:Run;data:Data;close:()=>void;refresh:()=>Promise<unknown>}){
   const ref=useRef<HTMLDialogElement>(null);
   useEffect(()=>{const dialog=ref.current!;dialog.showModal();return ()=>dialog.close();},[]);
   const [original,editLink]=useState('');
@@ -842,6 +849,7 @@ function PropertySheet({r,run,data,close}:{r:Row;run:Run;data:Data;close:()=>voi
   return <dialog ref={ref} aria-label="Fișa proprietății" className="wp-sheet" onCancel={close} onClick={e=>{if(e.target===e.currentTarget)close();}}>
     <div><header><span className="wa-eyebrow"><House size={16}/> FIȘA PROPRIETĂȚII</span><button aria-label="Închide fișa" className={iconButton} onClick={close}><X size={20}/></button></header>
     <div className="space-y-5 p-5 sm:p-7">
+    {!r.test&&(r.uid===data.uid||data.admin)&&<ManualPhone row={r} refresh={refresh} edit={!!r.addedToProspects&&r.uid===data.uid&&!contactDate(r)&&!r.taken&&!r.human&&!r.closed&&!r.excluded&&(!r.decision||r.decision==='pending')}/>}
     <Gallery r={r}/>
     <div className="flex flex-wrap gap-4"><div className="min-w-0 flex-1 space-y-1">
         <p className="text-sm">{data.agents.find(a=>a.id===r.uid)?.name || 'Agent indisponibil'} · {format(contactDate(r)||r.addedAt)} · {r.assignment}</p>
@@ -972,7 +980,8 @@ export default function ProspectingWhatsApp() {
   const s=data.settings;
   const rows=data.items.filter(r=>(!decision||(r.decision||'pending')===decision)&&(!source||(r.portalLabel||r.source)===source)&&(!agent||r.uid===agent)&&(!state||r.state===state)&&
     (!date||localTime(r.addedAt).date>=date)&&[r.title,r.location,r.phone,r.portalLabel||r.source].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
-  const matchesSection=(r:Row,key:string)=>key==='calls'?!!r.directCallAt:key==='accepted'?r.decision==='collaborates':r.directCallAt&&!r.acceptedAt?key==='closed'&&(r.taken||r.decision==='does_not_collaborate'):stage(r)===key;
+  const missingPhone=(r:Row)=>!!r.addedToProspects&&!contactDate(r)&&!r.phone&&!r.test&&!r.closed&&!r.taken&&!r.excluded&&!r.human&&(!r.decision||r.decision==='pending');
+  const matchesSection=(r:Row,key:string)=>key==='missingPhone'?missingPhone(r):key==='calls'?!!r.directCallAt:key==='accepted'?r.decision==='collaborates':r.directCallAt&&!r.acceptedAt?key==='closed'&&(r.taken||r.decision==='does_not_collaborate'):stage(r)===key;
   const visible=rows.filter(r=>Boolean(contactDate(r))===sent&&(!section||matchesSection(r,section))).sort((a,b)=>sort==='score'?b.score-a.score:sort==='matches'?b.matches-a.matches:sort==='old'?a.addedAt-b.addedAt:sent?Date.parse(contactDate(b)!)-Date.parse(contactDate(a)!):b.addedAt-a.addedAt);
   const contacted=data.items.filter(r=>contactDate(r)),added=data.items.length-contacted.length;
   const accepted=contacted.filter(r=>r.decision==='collaborates').length;
@@ -1085,6 +1094,9 @@ export default function ProspectingWhatsApp() {
           <div className="wp-switch">{([[true,LayoutGrid,'Grilă'],[false,List,'Listă']] as const).map(([v,Icon,label])=><button key={label} aria-label={label} aria-pressed={gridView===v} onClick={()=>setGridView(v)}><Icon size={17}/></button>)}</div>
           </div>
         </div>
+        {!sent&&<div className="wp-scopes pc-scopes"><button aria-pressed={!section} onClick={()=>showSection('')}>Toate <b>{added}</b></button>
+          <button aria-pressed={section==='missingPhone'} onClick={()=>showSection(section==='missingPhone'?'':'missingPhone')}><Phone size={14}/>Fără telefon <b>{data.items.filter(missingPhone).length}</b></button>
+          {(data.cursor||pages.length>1)&&<small>Pe pagina curentă</small>}</div>}
         {sent&&<div className="wp-scopes">{([['','Toate'],['calls','Apel direct'],['accepted','Colaborează'],['documents','Așteaptă documente'],['ready','Pregătite'],['attention','Necesită atenție'],['closed','Închise']] as const).map(([k,label])=><button key={k} aria-pressed={section===k} onClick={()=>showSection(k)}>{label} <b>{k?contacted.filter(r=>matchesSection(r,k)).length:contacted.length}</b></button>)}</div>}
         <div className="wp-filters">
           <div className="wp-toolbar">
@@ -1114,6 +1126,6 @@ export default function ProspectingWhatsApp() {
          <button aria-label="Pagina următoare" disabled={!data.cursor} onClick={()=>move([...pages,data.cursor!])}><ArrowRight size={16}/></button></div>}
       </main>
     </div>}
-    {current&&<PropertySheet key={current.id} data={data} r={current} run={run} close={()=>pick('')}/>}
+    {current&&<PropertySheet refresh={refresh} key={current.id} data={data} r={current} run={run} close={()=>pick('')}/>}
   </div>;
 }
