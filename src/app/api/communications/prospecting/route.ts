@@ -281,7 +281,10 @@ async function handle(request: Request) {
       const human = action==='takeover';
       tx.update(chat.ref,{humanTakeover:human,version:chat.get('version')+1});
       tx.update(item,{...update,human,draft:'',replyState:'review',autoReady:false,replyId:null,blocked:'',followAt:null,failures:0});
-    } else if (action==='suspend') tx.update(item,{...update,paused:!row.get('paused')});
+    } else if (action==='suspend') {
+      const manualResume=row.get('phoneManual')&&row.get('paused')&&row.get('human')&&!row.get('conversationId')&&!row.get('jobId')&&!row.get('acceptedAt')&&!row.get('directCallAt')&&row.get('phone')&&(!row.get('decision')||row.get('decision')==='pending');
+      tx.update(item,{...update,paused:!row.get('paused'),...(manualResume?{human:false}:{})});
+    }
     else if (action==='exclude') tx.update(item,{...update,excluded:true,paused:true});
     else if (action==='check') tx.update(item,{...update,nextSync:0,nextReceipt:0,blocked:'',failures:0});
     else throw new CommunicationError('Acțiune necunoscută.');

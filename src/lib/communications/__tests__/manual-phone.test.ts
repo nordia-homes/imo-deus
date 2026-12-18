@@ -85,6 +85,17 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('manual phones, locked Wha
     expect(scrapePubli24ListingDetail).toHaveBeenCalledWith(url,{requirePhone:true});
     expect((await fav(one.id).get()).data()).toMatchObject({ownerPhone:'0722000111',phoneExtractionStatus:'available',phoneResolvedBy:'publi24-direct'});
   });
+  it('includes pre-contact human review items without releasing the hold or modifying an active chat',async()=>{
+    const {a,items:[one,two]}=await seed();
+    await one.update({human:true,paused:false});
+    await two.update({human:true,conversationId:'managed-by-agent'});
+    const pending=await pendingPhones(db,a,'');
+    expect(pending.items.map(d=>d.id)).toContain(one.id);
+    expect(pending.items.map(d=>d.id)).not.toContain(two.id);
+    expect(await savePhone(db,a,one.id,{phone:'0722000111'})).toMatchObject({saved:true,held:true});
+    expect((await one.get()).data()).toMatchObject({human:true,paused:true,phone:'+40722000111'});
+    await expect(savePhone(db,a,two.id,{phone:'0733000111'})).rejects.toThrow();
+  });
   it('limits API access to the key owner and checks revocation inside the write',async()=>{
     const {a,items:[one]}=await seed();
     const issued=await phoneKey(db,a,'generate');

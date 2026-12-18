@@ -24,7 +24,7 @@ const schema=z.object({
 });
 export function editable(r:DocumentData,uid:string){
   return r.uid===uid&&r.addedToProspects&&!r.test&&!r.removedFromQueue&&!r.directCallAt&&!r.acceptedAt&&!r.taken&&!r.closed&&
-    !r.human&&!r.excluded&&(!r.decision||r.decision==='pending');
+    (!r.human||!r.conversationId&&!r.jobId)&&!r.excluded&&(!r.decision||r.decision==='pending');
 }
 export function originLink(listing:DocumentData,r:DocumentData){
   const p=originalPortal(listing).toLowerCase().replace(/\.ro$/,'');
@@ -112,10 +112,10 @@ export async function savePhone(db:Firestore,actor:Operator,id:string,input:unkn
       phoneResolvedAt:number?at:null,phoneExtractionStatus:number?'available':'manual_empty',phoneExtractionError:null,
       phoneExtractionMessage:number?'Telefon completat manual.':'Completează telefonul în fișă.',phoneExtractionNextAttemptAt:null,
       phoneExtractionCompletedAt:number?at:null,whatsappAgreement:FieldValue.delete(),updatedAt:at});
-    tx.update(item,{phone:number,phoneManual:true,state,reason:'',updatedAt:at,updatedBy:uid,requestId:randomUUID(),
+    tx.update(item,{phone:number,phoneManual:true,state,reason:'',...(r.human?{paused:true}:{}),updatedAt:at,updatedBy:uid,requestId:randomUUID(),
       conversationId:FieldValue.delete(),jobId:FieldValue.delete(),consent:false,consentSource:FieldValue.delete(),nextCheck:now,failures:0});
     tx.create(item.collection('phoneHistory').doc(),{uid,operator:user.get('displayName')||user.get('name')||uid,at,
       source,via:actor.keyHash?'API':'CRM',link:originLink(listing,r),before:old,after:number,from:r.state||'phone',to:state});
-    return {saved:true,state,cancelled:!!job};
+    return {saved:true,state,cancelled:!!job,held:!!r.human};
   });
 }

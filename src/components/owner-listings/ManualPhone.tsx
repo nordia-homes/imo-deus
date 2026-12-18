@@ -40,7 +40,7 @@ export function ManualPhone({row,edit,refresh}:{row:Offer;edit:boolean;refresh:(
       if(!result.saved)throw Error('Fișa s-a modificat sau există mai multe dubluri. Reîncarcă și verifică anunțurile.');
       old.current=phone?'+40'+phone.replace(/\D/g,'').slice(-9):'';
       setValue(old.current);bump(n=>n+1);
-      say((clear?'Numărul a fost șters.':result.unchanged?'Numărul era deja salvat.':'Telefon completat. Nu s-a trimis niciun mesaj.')+(result.cancelled?' Invitația a fost anulată.':''));
+      say((clear?'Numărul a fost șters.':result.unchanged?'Numărul era deja salvat.':'Telefon completat. Nu s-a trimis niciun mesaj.')+(result.cancelled?' Invitația a fost anulată.':'')+(result.held?' Proprietatea rămâne suspendată până alegi „Reia”.':''));
       await refresh().catch(()=>fail('Modificarea este salvată. Reîncarcă lista.'));
     }catch(e){fail(e instanceof Error?e.message:'Verifică numărul și reîncearcă.');}
     finally{lock(false);}
